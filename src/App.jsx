@@ -19,7 +19,7 @@ import { useDb, me, isAdmin, isStaff, isStaffAccount, can, canManage } from "./l
 
 // Anyone who runs part of a tournament (setup, draws or scores) can open the tournament screens; each control checks its own permission.
 const SETUP = ["categories", "draws", "scores"];
-const AUTH_PATHS = ["/login", "/signup"];
+const AUTH_PATHS = ["/login", "/signup", "/staff"];
 
 // The app opens on the Tracklex landing page (logo, Sign in, New registration) at "/". Visitors who choose
 // "Continue without signing in" can browse read-only. Any other page needs an account or guest browsing.
@@ -28,7 +28,9 @@ function Gate({ children }) {
   const loc = useLocation();
   const signedIn = !!me(db);
   const onAuth = AUTH_PATHS.includes(loc.pathname);
-  if (!signedIn && !db.guest && !onAuth && loc.pathname !== "/") return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
+  // Staff pages send signed-out visitors to the staff sign-in; everything else goes to the player sign-in.
+  if (!signedIn && !db.guest && !onAuth && loc.pathname !== "/")
+    return <Navigate to={loc.pathname.startsWith("/admin") ? "/staff" : "/login"} state={{ from: loc.pathname }} replace />;
   if (signedIn && onAuth) return <Navigate to={isStaffAccount(db) ? "/admin" : "/"} replace />;
   return children;
 }
@@ -37,7 +39,7 @@ function Gate({ children }) {
 function StaffOnly({ children, adminOnly = false, need = null, accountOnly = false }) {
   const db = useDb();
   const loc = useLocation();
-  if (!me(db)) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
+  if (!me(db)) return <Navigate to="/staff" state={{ from: loc.pathname }} replace />;
   if (!isStaff(db)) return <Navigate to="/" replace />;
   if (accountOnly && !isStaffAccount(db)) return <Navigate to="/admin" replace />;
   if (adminOnly && !isAdmin(db)) return <Navigate to="/admin" replace />;
@@ -66,6 +68,7 @@ export default function App() {
           <Route path="/register" element={<Navigate to="/sport/table-tennis/register" replace />} />
           <Route path="/login" element={<Auth initialMode="login" />} />
           <Route path="/signup" element={<Auth initialMode="register" />} />
+          <Route path="/staff" element={<Auth initialMode="staff" />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/admin" element={<StaffOnly><AdminHome /></StaffOnly>} />
           <Route path="/admin/tournaments" element={<StaffOnly need={SETUP}><Tournaments /></StaffOnly>} />

@@ -13,7 +13,7 @@ with sync_playwright() as p:
     pg=ctx.new_page()
     errs=[]; pg.on("console",lambda m: errs.append(m.text) if m.type=="error" else None); pg.on("pageerror",lambda e: errs.append(str(e)))
     def staff(u,pw):
-        pg.goto(B+"/login"); pg.get_by_role("tab",name="Admin / Organiser").click()
+        pg.goto(B+"/staff")
         pg.locator('input').nth(0).fill(u); pg.locator('input[type=password]').fill(pw)
         pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
     staff("admin","admin123")

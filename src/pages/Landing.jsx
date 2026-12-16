@@ -40,10 +40,10 @@ export default function Landing() {
       <Logo size="sm" />
 
       <h1 className="mt-9 font-display text-[64px] font-extrabold italic uppercase leading-[0.92]">
-        Every rally, on the record.
+        From first serve to final score.
       </h1>
       <p className="mt-4 max-w-[34ch] text-[15px] leading-relaxed text-soft">
-        Enter tournaments, follow every match and see who won. Made for the Warje Olympics.
+        Enter tournaments, follow every match and see who won. Home of the Warje Olympics.
       </p>
 
       <Rally className="-mx-6 mt-5 w-[calc(100%+3rem)] max-w-none" />
@@ -57,7 +57,7 @@ export default function Landing() {
         <button onClick={() => { continueAsGuest(); nav("/", { replace: true }); }} className="underline">
           Continue without signing in
         </button>
-        <Link to="/login" state={{ from: "/admin" }} className="text-muted underline">
+        <Link to="/staff" className="text-muted underline">
           Admin or organiser sign in
         </Link>
       </div>
