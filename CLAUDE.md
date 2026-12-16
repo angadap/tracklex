@@ -16,7 +16,7 @@ Owner: Angad (also the organiser and sole coordinator for now).
 | Sports | **Table Tennis is set up first** (fully working). Badminton is listed as "Setup coming soon". More sports are added gradually (Chess, Athletics, Kabaddi, Kho-Kho, Volleyball, Basketball). Cricket is excluded (separate app). |
 | Roles | Three roles plus permission levels, see section 6a. **Admin** is the super role (everything, plus player profiles, PINs, season settings and organiser access). **Organiser** access = one sport + a set of permissions (categories and fees, entries and payments, draws, scores). Presets: Full organiser, Registration desk, Scorer, or a custom mix. It can be given to a new organiser account (username + password) or to an existing **player** account, which keeps its mobile + PIN login and players and also gets the tournament console. Organisers never edit player profiles, PINs or settings. **Player** account (parent or adult) manages self + child profiles and registers. Public visitors can read categories and matches. |
 | Login | **Two separate logins on one front-door screen.** Players: mobile number + self-set 4–6 digit PIN, with a "New registration" form (name, mobile, PIN, confirm PIN). Admin and organisers: **username + password** on the "Admin / Organiser" tab (min 8 characters, each changes their own under Change password). No SMS OTP (it costs money). Only the admin can reset a player's forgotten PIN. PINs and passwords are stored hashed (SHA-256). |
-| App entry | The app opens on the sign-in screen. "Continue without signing in" gives read-only browsing (categories, matches). Registering, profile and organiser pages need an account. |
+| App entry | The app opens on the **Tracklex landing page** (logo, "Sign in" and "New registration" buttons, plus small links for "Continue without signing in" and "Admin or organiser sign in"), Angad 2026-12-16. "Continue without signing in" gives read-only browsing (categories, matches). Registering, profile and organiser pages need an account; opening one of those while signed out goes to the sign-in screen. |
 | Kids | No separate account. A parent account holds self and child players. |
 | Categories | Age and gender categories are **fully configurable** by the organiser: name, gender (men/women/mixed), format (singles/doubles), min and max age (inclusive), fee. **Age is always counted on today's date** (Angad, 2026-10-23), not a fixed cutoff. Never hard-code categories. |
 | Fees | Set per category by the organiser. **Payment is manual**: players pay the organiser directly, the organiser marks entries paid. No payment gateway yet. |
@@ -96,9 +96,9 @@ tracklex/
     ├── lib/remote.js            <- live Supabase backend
     ├── lib/local.js             <- offline demo backend
     ├── data/sports.js           <- sport list, gradients, ready flag
-    ├── components/              <- BottomNav, SportIcons, MatchRow, CategoryResults, PlayerPhoto, ui
+    ├── components/              <- BottomNav, Logo, SportIcons, MatchRow, CategoryResults, PlayerPhoto, ui
     └── pages/
-        ├── Home.jsx, SportPage.jsx, Register.jsx, Auth.jsx, Profile.jsx, Placeholder.jsx
+        ├── Landing.jsx, Home.jsx, SportPage.jsx, Register.jsx, Auth.jsx, Profile.jsx, Placeholder.jsx
         └── admin/ AdminHome, Tournaments, TournamentPage, CategoryPage, Players, Settings (admin), Organisers (admin), Password
 ```
 
@@ -106,7 +106,8 @@ tracklex/
 
 | Path | Who | What |
 |---|---|---|
-| `/` | all | Season, greeting, sport cards |
+| `/` | signed out | Landing page: Tracklex logo, Sign in, New registration, Continue without signing in, Admin or organiser sign in. No bottom bar |
+| `/` | signed in or guest | Season, greeting, sport cards |
 | `/sport/table-tennis` | all | List of the sport's tournaments (dates, categories, entries, open/closed). Admin/organiser also see "Set up tournaments" |
 | `/sport/table-tennis/t/:tid` | all | One tournament: categories with fees and entry counts, matches by round, champion. Register button; organiser also sees "Set up" |
 | `/sport/badminton` | all | "Setup coming soon" |
@@ -208,3 +209,4 @@ Live sign-in function (2026-10-21, via pg_net): signup and duplicate mobile, pla
 - **2026-10-23 — v0.10.0:** (1) Ages are always counted on today's date (no cutoff date; the field is gone from the tournament form, the column stays unused). (2) Player view of a sport: list of tournaments first, tap one to see its categories and matches (`/sport/:slug/t/:tid`); Register has a tournament picker. (3) Optional T-shirt size and photo (phone camera or gallery) on a player profile; shown on the profile and in the organiser's entries list. New migration `0008_player_extras_and_age.sql`, applied live. (4) App title is "Tracklex - Tournaments Tracker" (sign-in, home, browser tab). Tests: 10 new data checks, 11 new database checks, 13 new browser checks; all suites green. Note: browser tests must run against a demo-mode build (`npx vite build --mode demo --outDir /tmp/demo-dist`) because `.env.production` makes a normal build use the live database.
 - **2026-10-23 — v0.10.1:** Register page redesigned as three clear numbered steps (tournament cards, player, categories) with help text; the first player is selected by default and the default tournament is highlighted. 8 new browser checks.
 - **2026-10-23 — v0.10.2:** Player profile entries show the tournament name under each category; free categories show a "Free" label instead of "Due Free".
+- **2026-12-16 — v0.11.0:** Landing page. The app no longer opens straight on the sign-in form: a signed-out visitor at `/` sees the Tracklex logo with "Sign in" and "New registration" buttons (plus "Continue without signing in" and "Admin or organiser sign in" links). New `src/pages/Landing.jsx` and `src/components/Logo.jsx`; `App.jsx` shows the landing page at `/` when signed out and not a guest, and hides the bottom bar there; the sign-in screen has a Back link to it. Other pages still send signed-out visitors to the sign-in screen. Checked in demo mode at 390px, no console errors.

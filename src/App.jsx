@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import BottomNav from "./components/BottomNav.jsx";
 import Home from "./pages/Home.jsx";
+import Landing from "./pages/Landing.jsx";
 import SportPage from "./pages/SportPage.jsx";
 import Register from "./pages/Register.jsx";
 import Auth from "./pages/Auth.jsx";
@@ -20,13 +21,14 @@ import { useDb, me, isAdmin, isStaff, isStaffAccount, can, canManage } from "./l
 const SETUP = ["categories", "draws", "scores"];
 const AUTH_PATHS = ["/login", "/signup"];
 
-// The app opens on the sign-in screen. Visitors who choose "Continue without signing in" can browse read-only.
+// The app opens on the Tracklex landing page (logo, Sign in, New registration) at "/". Visitors who choose
+// "Continue without signing in" can browse read-only. Any other page needs an account or guest browsing.
 function Gate({ children }) {
   const db = useDb();
   const loc = useLocation();
   const signedIn = !!me(db);
   const onAuth = AUTH_PATHS.includes(loc.pathname);
-  if (!signedIn && !db.guest && !onAuth) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
+  if (!signedIn && !db.guest && !onAuth && loc.pathname !== "/") return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
   if (signedIn && onAuth) return <Navigate to={isStaffAccount(db) ? "/admin" : "/"} replace />;
   return children;
 }
@@ -48,6 +50,8 @@ function StaffOnly({ children, adminOnly = false, need = null, accountOnly = fal
 export default function App() {
   const loc = useLocation();
   const db = useDb();
+  // Signed out and not browsing as a guest: "/" shows the landing page, without the bottom bar.
+  const welcome = loc.pathname === "/" && !me(db) && !db.guest;
   return (
     <div className="min-h-screen pb-32">
       {db.error && (
@@ -55,7 +59,7 @@ export default function App() {
       )}
       <Gate>
         <Routes>
-          <Route path="/" element={<Home />} />
+          <Route path="/" element={welcome ? <Landing /> : <Home />} />
           <Route path="/sport/table-tennis/register" element={<Register />} />
           <Route path="/sport/:slug" element={<SportPage />} />
           <Route path="/sport/:slug/t/:tid" element={<SportPage />} />
@@ -74,7 +78,7 @@ export default function App() {
           <Route path="*" element={<Placeholder title="Not found" note="Use the tabs below to get back on track." />} />
         </Routes>
       </Gate>
-      {!AUTH_PATHS.includes(loc.pathname) && <BottomNav />}
+      {!AUTH_PATHS.includes(loc.pathname) && !welcome && <BottomNav />}
     </div>
   );
 }

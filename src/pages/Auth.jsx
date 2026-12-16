@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 import { signIn, signUp, staffSignIn, continueAsGuest, useDb, MODE, currentSeason } from "../lib/db.js";
 import { Segmented, Field, Btn, ErrorText, Card, inputCls } from "../components/ui.jsx";
 
@@ -37,7 +38,10 @@ export default function Auth({ initialMode = "login" }) {
   }
 
   return (
-    <div className="mx-auto max-w-md px-6 pb-12 pt-10">
+    <div className="mx-auto max-w-md px-6 pb-12 pt-6">
+      <Link to="/" className="-ml-1 mb-4 inline-flex items-center gap-1.5 py-2 text-sm font-bold text-soft">
+        <ArrowLeft size={18} aria-hidden="true" /> Back
+      </Link>
       <p className="text-[13px] font-bold uppercase tracking-[0.2em] text-soft">Tracklex - Tournaments Tracker</p>
       <h1 className="mt-2 font-display text-[64px] font-extrabold italic uppercase leading-[0.9]">{copy[key][0]}</h1>
       <p className="mt-3 text-sm leading-relaxed text-soft">{copy[key][1]}</p>
