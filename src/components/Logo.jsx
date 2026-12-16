@@ -1,18 +1,37 @@
-import { TableTennisIcon } from "./SportIcons.jsx";
+import { useId } from "react";
 
-// The Tracklex mark: a gradient tile with the paddle, and the wordmark in the display face.
+// The Tracklex mark is the ball's own trail: a dotted path with two bounces that ends in the ball.
+export function Mark({ className = "" }) {
+  const g = useId();
+  return (
+    <svg viewBox="0 0 60 44" aria-hidden="true" className={className} fill="none">
+      <defs>
+        <linearGradient id={g} x1="2" y1="0" x2="54" y2="0" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.4" />
+          <stop offset="1" stopColor="#fff" stopOpacity="1" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M3 6 Q10 24 17 38 Q30 -12 43 38 Q47 26 54 14"
+        stroke={`url(#${g})`}
+        strokeWidth="4.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeDasharray="0.1 6.2"
+      />
+      <circle cx="54" cy="13" r="6" fill="#FF8A1F" />
+    </svg>
+  );
+}
+
 export default function Logo({ size = "lg", className = "" }) {
   const big = size === "lg";
   return (
-    <div className={`flex items-center gap-4 ${className}`}>
-      <span
-        aria-hidden="true"
-        className={`grid shrink-0 place-items-center ${big ? "h-[72px] w-[72px] rounded-[22px]" : "h-10 w-10 rounded-[13px]"}`}
-        style={{ background: "linear-gradient(135deg, #2B2BFF, #00A6FF)" }}
-      >
-        <TableTennisIcon className={`text-white ${big ? "h-11 w-11" : "h-6 w-6"}`} />
+    <div className={`flex items-center gap-2.5 ${className}`}>
+      <Mark className={big ? "h-14 w-[76px]" : "h-8 w-11"} />
+      <span className={`font-display font-extrabold italic uppercase leading-[0.9] tracking-[0.01em] ${big ? "text-[52px]" : "text-[28px]"}`}>
+        Tracklex<span className="sr-only"> - Tournaments Tracker</span>
       </span>
-      <span className={`font-display font-extrabold italic uppercase leading-[0.9] ${big ? "text-[60px]" : "text-[32px]"}`}>Tracklex</span>
     </div>
   );
 }

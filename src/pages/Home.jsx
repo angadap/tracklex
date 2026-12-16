@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, User } from "lucide-react";
 import { SPORTS } from "../data/sports.js";
 import { SPORT_ICONS } from "../components/SportIcons.jsx";
+import Logo from "../components/Logo.jsx";
 import { useDb, me, currentSeason } from "../lib/db.js";
 
 export default function Home() {
@@ -12,7 +13,7 @@ export default function Home() {
   return (
     <div className="mx-auto max-w-md">
       <div className="flex items-center justify-between px-6 pt-7">
-        <p className="text-[13px] font-bold uppercase tracking-[0.2em] text-soft">Tracklex - Tournaments Tracker</p>
+        <Logo size="sm" />
         <Link
           to="/profile"
           aria-label="My profile"
