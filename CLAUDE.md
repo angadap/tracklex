@@ -71,6 +71,8 @@ Dark, immersive pro-sports-app look, chosen by Angad from three mockups. History
 
 - **Palette (tokens in `src/index.css`):** void `#0A0B12` page, surface `#171927` cards and nav, surface-2 `#1F2234` inputs and chips, hair `#232638` borders, soft `#9AA0B8` and muted `#7E86A6` secondary text, live `#4ADE80`. White is primary text and primary buttons (dark text on white pill).
 - **Logo (`src/components/Logo.jsx`):** the mark is the ball's own trail, a dotted path with two bounces ending in an orange ball (`#FF8A1F`, the ball colour; used only for the ball and its trail), next to the wordmark TRACKLEX in Barlow Condensed italic. No tile, no gradient. Favicon is `public/favicon.svg`. The wordmark carries screen-reader text "- Tournaments Tracker".
+- **Logo link:** the logo on every screen that shows it links to `/`. Signed out, `/` is the landing page; signed in (or guest), it is the main home screen. The sign-in pages are not shown to signed-in people, who are sent home.
+- **Sport tiles (`src/components/SportTile.jsx`):** square, sport gradient, faded sport icon in the bottom corner, the sport's flight path drawn as the logo's dotted trail with the ball travelling along it (table tennis: bouncing over a table line, orange ball; badminton: one high arc, white shuttle; still frame for sports not set up or with reduce motion). To add a sport, add it to `src/data/sports.js` and give it a path in `ART`.
 - **Landing rally (`src/components/Rally.jsx`):** side view of a table with the ball bouncing across the net and a comet trail (SVG animation). It is the one moving thing on the page; with "reduce motion" on it shows one still moment.
 - **Sport colours (`src/data/sports.js`):** Table Tennis blue `#2B2BFF -> #00A6FF`, Badminton pink-orange `#FF2D6F -> #FF9440`. Each new sport gets its own gradient.
 - **Type:** Barlow Condensed 800 italic uppercase for big headings and numbers (`font-display`), Manrope for everything else.
@@ -98,7 +100,7 @@ tracklex/
     ├── lib/remote.js            <- live Supabase backend
     ├── lib/local.js             <- offline demo backend
     ├── data/sports.js           <- sport list, gradients, ready flag
-    ├── components/              <- BottomNav, Logo, Rally, SportIcons, MatchRow, CategoryResults, PlayerPhoto, ui
+    ├── components/              <- BottomNav, Logo, Rally, SportTile, SportIcons, MatchRow, CategoryResults, PlayerPhoto, ui
     └── pages/
         ├── Landing.jsx, Home.jsx, SportPage.jsx, Register.jsx, Auth.jsx, Profile.jsx, Placeholder.jsx
         └── admin/ AdminHome, Tournaments, TournamentPage, CategoryPage, Players, Settings (admin), Organisers (admin), Password
@@ -109,7 +111,7 @@ tracklex/
 | Path | Who | What |
 |---|---|---|
 | `/` | signed out | Landing page: logo, headline, animated rally, Sign in, New registration, Continue without signing in, Admin or organiser sign in, and (once a tournament exists) its status, entries and categories. No bottom bar |
-| `/` | signed in or guest | Season, greeting, sport cards |
+| `/` | signed in or guest | Home: logo and profile button, "Pick your game", a greeting for signed-in players, and one **square tile per sport** (gradient, the sport's dotted flight path with the ball, name, real status line: Entries open / N tournaments / No tournaments yet / Setup coming soon), then a dashed "More sports coming" tile. No season or year shown (Angad, 2026-12-16) |
 | `/sport/table-tennis` | all | List of the sport's tournaments (dates, categories, entries, open/closed). Admin/organiser also see "Set up tournaments" |
 | `/sport/table-tennis/t/:tid` | all | One tournament: categories with fees and entry counts, matches by round, champion. Register button; organiser also sees "Set up" |
 | `/sport/badminton` | all | "Setup coming soon" |
@@ -214,3 +216,4 @@ Live sign-in function (2026-10-21, via pg_net): signup and duplicate mobile, pla
 - **2026-12-16 — v0.11.0:** Landing page. The app no longer opens straight on the sign-in form: a signed-out visitor at `/` sees the Tracklex logo with "Sign in" and "New registration" buttons (plus "Continue without signing in" and "Admin or organiser sign in" links). New `src/pages/Landing.jsx` and `src/components/Logo.jsx`; `App.jsx` shows the landing page at `/` when signed out and not a guest, and hides the bottom bar there; the sign-in screen has a Back link to it. Other pages still send signed-out visitors to the sign-in screen. Checked in demo mode at 390px, no console errors.
 - **2026-12-16 — v0.12.0:** New look for the landing page and logo (the first version felt too common). New ball-trail logo mark and wordmark (`Logo.jsx`, `public/favicon.svg`, also used in the Home and sign-in headers), animated table-tennis rally hero (`Rally.jsx`), headline "Every rally, on the record.", and a scoreboard of the current tournament (name, entries open or closed, entries so far, categories) from real data, hidden until a tournament exists. Buttons sit above the scoreboard so they stay on screen. All existing tests green; checked at 390px with and without data and with reduced motion, no console errors.
 - **2026-12-16 — v0.13.0:** New landing headline "From first serve to final score." Sign-in and registration redesigned to be simple: three screens instead of two stacked tabs (`/login` for players, `/signup` as a two-step registration with a trail-dot progress indicator, `/staff` for admin and organisers), larger fields, a centred PIN field, friendly in-app messages on step 1. Signed-out visits to `/admin` pages now go to `/staff`. The staff browser test now opens `/staff`. All suites green (data, database, browser) plus a 16-check walkthrough of the new screens at 390px, no console errors.
+- **2026-12-16 — v0.14.0:** The Tracklex logo is now a link to the home page everywhere (landing page when signed out, main home screen when signed in). Home screen no longer shows the season or year; it shows "Pick your game" and one square tile per sport with its flight-path art and a real status line, plus a "More sports coming" tile (`SportTile.jsx`, `Home.jsx`). All suites green plus a 12-check walkthrough of the home screen and logo links at 390px and 360px, with and without data, with reduced motion; no console errors.

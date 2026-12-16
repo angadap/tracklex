@@ -1,9 +1,18 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, User } from "lucide-react";
+import { Plus, User } from "lucide-react";
 import { SPORTS } from "../data/sports.js";
-import { SPORT_ICONS } from "../components/SportIcons.jsx";
 import Logo from "../components/Logo.jsx";
-import { useDb, me, currentSeason } from "../lib/db.js";
+import SportTile from "../components/SportTile.jsx";
+import { useDb, me, tournamentsOf } from "../lib/db.js";
+
+// A short, real status for a sport's tile.
+function statusOf(db, sport) {
+  if (!sport.ready) return "Setup coming soon";
+  const list = tournamentsOf(db, sport.slug);
+  if (!list.length) return "No tournaments yet";
+  if (list.some((t) => t.regOpen)) return "Entries open";
+  return `${list.length} ${list.length === 1 ? "tournament" : "tournaments"}`;
+}
 
 export default function Home() {
   const db = useDb();
@@ -14,57 +23,29 @@ export default function Home() {
     <div className="mx-auto max-w-md">
       <div className="flex items-center justify-between px-6 pt-7">
         <Logo size="sm" />
-        <Link
-          to="/profile"
-          aria-label="My profile"
-          className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 text-soft"
-        >
+        <Link to="/profile" aria-label="My profile" className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 text-soft">
           <User size={17} aria-hidden="true" />
         </Link>
       </div>
 
-      <header className="rise px-6 pt-6">
-        <p className="text-[15px] font-bold uppercase tracking-[0.14em] text-muted">
-          {first ? `Hi, ${first} · Season` : "Season"}
-        </p>
-        <h1 className="font-display text-[76px] font-extrabold italic uppercase leading-[0.9] tabular-nums">
-          {currentSeason(db)}
-        </h1>
-        <span className="mt-4 inline-flex items-center gap-2 rounded-full bg-surface px-3 py-1.5 text-xs font-bold text-soft">
-          <span className="h-[7px] w-[7px] rounded-full bg-live" aria-hidden="true" />
-          Registration open
-        </span>
+      <header className="px-6 pt-8">
+        {first && <p className="text-sm font-bold text-muted">Hi, {first}</p>}
+        <h1 className="font-display text-[56px] font-extrabold italic uppercase leading-[0.92]">Pick your game</h1>
       </header>
 
-      <section className="rise-2 mt-6 space-y-3.5 px-4" aria-label="Sports">
-        {SPORTS.map((sport) => {
-          const Icon = SPORT_ICONS[sport.slug];
-          return (
-            <Link
-              key={sport.slug}
-              to={`/sport/${sport.slug}`}
-              className="card-press relative block h-[158px] overflow-hidden rounded-[22px] p-5"
-              style={{ background: sport.gradient }}
-            >
-              <Icon className="absolute -right-6 -top-4 h-56 w-56 text-white/25" />
-              {!sport.ready && (
-                <span className="absolute left-5 top-5 rounded-full bg-black/30 px-3 py-1 text-[11px] font-bold">
-                  Setup coming soon
-                </span>
-              )}
-              <div className="absolute bottom-[18px] left-5 right-20">
-                <span className="block font-display text-[44px] font-extrabold italic uppercase leading-[0.95]">
-                  {sport.name}
-                </span>
-                <span className="mt-1 block text-[13px] font-medium text-white/85">{sport.tagline}</span>
-              </div>
-              <span className="absolute bottom-[18px] right-[18px] grid h-[42px] w-[42px] place-items-center rounded-full bg-white text-void">
-                <ArrowRight size={20} strokeWidth={2.4} aria-hidden="true" />
-              </span>
-            </Link>
-          );
-        })}
-        <p className="px-2 pt-1 text-xs text-muted">More sports will be added in future seasons.</p>
+      <section aria-label="Sports" className="mt-5 grid grid-cols-2 gap-3 px-4">
+        {SPORTS.map((sport) => (
+          <SportTile key={sport.slug} sport={sport} status={statusOf(db, sport)} />
+        ))}
+        <div className="grid aspect-square place-items-center rounded-[26px] border-2 border-dashed border-hair p-4 text-center">
+          <div>
+            <span className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-surface-2 text-soft">
+              <Plus size={20} aria-hidden="true" />
+            </span>
+            <p className="mt-3 text-sm font-bold">More sports coming</p>
+            <p className="mt-1 text-xs text-muted">They will appear here.</p>
+          </div>
+        </div>
       </section>
     </div>
   );
