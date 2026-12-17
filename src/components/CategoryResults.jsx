@@ -84,7 +84,7 @@ export default function CategoryResults({ db, category, mineRegIds }) {
             <p className="mb-2 text-sm font-bold">
               {st.name} <span className="font-semibold text-muted">· {stageSummary(st)}</span>
             </p>
-            {st.kind !== "knockout" && <StandingsTable db={db} stage={st} />}
+            {st.kind !== "knockout" && st.kind !== "double_elim" && <StandingsTable db={db} stage={st} />}
             <MatchesByRound db={db} matches={ms} mineRegIds={mineRegIds} />
           </div>
         );

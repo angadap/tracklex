@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { SPORTS } from "../data/sports.js";
 import {
   ok, fail, isEligible, me, isAdmin, isStaffAccount, canManage, can, PERMS, deriveEntries,
-  stagesOf, standings, stageIsDone, tournamentById, BEST_OF_CHOICES, GAME_POINT_CHOICES, gamesToWin, gameOk, drawOrder, TIE_FORMATS, tieNeed, tieRubbers, scoreFromGames,
+  stagesOf, standings, stageIsDone, tournamentById, BEST_OF_CHOICES, GAME_POINT_CHOICES, gamesToWin, gameOk, drawOrder, swissRound, doubleElimPools, TIE_FORMATS, tieNeed, tieRubbers, scoreFromGames,
 } from "./core.js";
 
 const KEY = "warje.db.v1";
@@ -405,16 +405,19 @@ const stageSport = (id) => categorySport(stageById(id)?.categoryId);
 const hasMatches = (stageId) => state.matches.some((m) => m.stageId === stageId);
 const laterStageHasMatches = (st) => stagesOf(state, st.categoryId).some((x) => x.seq > st.seq && hasMatches(x.id));
 
-export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints, tieFormat }) {
+export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints, tieFormat, rounds, thirdPlace }) {
   if (!categorySport(categoryId)) return fail("Category not found.");
   const e = need(categorySport(categoryId), "categories");
   if (e) return e;
   name = (name || "").trim();
   if (!name) return fail("Enter a name for this stage.");
-  if (!["knockout", "round_robin", "custom"].includes(kind)) return fail("Choose a stage format.");
+  if (!["knockout", "round_robin", "custom", "swiss", "double_elim"].includes(kind)) return fail("Choose a stage format.");
   const g = kind === "round_robin" ? Number(groups ?? 1) : 1;
   const l = kind === "round_robin" ? Number(legs ?? 1) : 1;
-  const adv = kind === "knockout" ? 0 : Number(advance ?? 0);
+  const adv = kind === "knockout" || kind === "double_elim" ? 0 : Number(advance ?? 0);
+  const rnds = kind === "swiss" ? Number(rounds || 3) : null;
+  const third = kind === "knockout" && !!thirdPlace;
+  if (rnds !== null && (!Number.isInteger(rnds) || rnds < 1 || rnds > 20)) return fail("Choose between 1 and 20 Swiss rounds.");
   if (!Number.isInteger(g) || g < 1 || g > 16) return fail("Choose between 1 and 16 groups.");
   if (![1, 2].includes(l)) return fail("Choose single or double round robin.");
   if (!Number.isInteger(adv) || adv < 0 || adv > 64) return fail("Enter how many players advance (0 to 64).");
@@ -427,14 +430,14 @@ export async function saveStage({ id, categoryId, name, kind, groups, legs, adva
   if (tie && !TIE_FORMATS.some((f) => f.key === tie)) return fail("Choose a team match format.");
   if (!id) {
     const seq = Math.max(0, ...stagesOf(state, categoryId).map((s) => s.seq)) + 1;
-    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, tieFormat: tie, published: false };
+    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, tieFormat: tie, rounds: rnds, thirdPlace: third, published: false };
     commit({ ...state, stages: [...state.stages, st] });
     return ok({ id: st.id });
   }
   const old = state.stages.find((s) => s.id === id && s.categoryId === categoryId);
   if (!old) return fail("Stage not found.");
-  if (hasMatches(id) && (old.kind !== kind || old.groups !== g || old.legs !== l || (old.bestOf ?? null) !== bo || (old.gamePoints ?? 11) !== gp || (old.tieFormat ?? null) !== tie)) return fail("This stage already has matches. Clear them before changing its format.");
-  commit({ ...state, stages: state.stages.map((s) => (s.id === id ? { ...s, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, tieFormat: tie } : s)) });
+  if (hasMatches(id) && (old.kind !== kind || old.groups !== g || old.legs !== l || (old.bestOf ?? null) !== bo || (old.gamePoints ?? 11) !== gp || (old.tieFormat ?? null) !== tie || (old.rounds ?? null) !== rnds || !!old.thirdPlace !== third)) return fail("This stage already has matches. Clear them before changing its format.");
+  commit({ ...state, stages: state.stages.map((s) => (s.id === id ? { ...s, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, tieFormat: tie, rounds: rnds, thirdPlace: third } : s)) });
   return ok({ id });
 }
 
@@ -535,28 +538,62 @@ export async function generateStage(stageId) {
   const mine = state.matches.filter((m) => m.stageId === stageId);
   let ids;
   let round = 1;
-  if (st.kind === "knockout" && mine.length) {
+  const started = mine.length > 0;
+  let pools = null;
+  if (["knockout", "swiss", "double_elim"].includes(st.kind) && started) {
     round = Math.max(...mine.map((m) => m.round));
     if (mine.some((m) => m.round === round && m.status !== "done" && !m.bye)) return fail("Finish every match in this round first.");
-    ids = mine.filter((m) => m.round === round && m.winnerRegId).sort((a, b) => (a.groupNo ?? -1) - (b.groupNo ?? -1) || a.seq - b.seq).map((m) => m.winnerRegId);
-    if (ids.length < 2) return fail("This stage already has a champion.");
+    if (st.kind === "knockout") {
+      ids = mine.filter((m) => m.round === round && m.winnerRegId && !m.thirdPlace).sort((a, b) => (a.groupNo ?? -1) - (b.groupNo ?? -1) || a.seq - b.seq).map((m) => m.winnerRegId);
+      if (ids.length < 2) return fail("This stage already has a champion.");
+    } else if (st.kind === "swiss") {
+      if (round >= (st.rounds || 3)) return fail(`All ${st.rounds || 3} Swiss rounds are made.`);
+    } else {
+      pools = doubleElimPools(state, stageId);
+      if (pools.w.length + pools.l.length <= 1) return fail("This stage already has a champion.");
+    }
     round += 1;
   } else {
     if (mine.length) return fail("This stage already has its matches.");
     const prev = stagesOf(state, st.categoryId).filter((x) => x.seq < st.seq).pop();
     if (!prev) {
-      ids = drawOrder(state, st.categoryId, st.kind, shuffle);
+      ids = drawOrder(state, st.categoryId, st.kind === "double_elim" ? "knockout" : st.kind, shuffle);
     } else {
       if (!hasMatches(prev.id)) return fail(`Make the matches of "${prev.name}" first.`);
-      if (!stageIsDone(state, prev.id)) return fail(`Finish every match in "${prev.name}" first.`);
-      if (prev.kind === "knockout" || prev.advance < 1) return fail(`"${prev.name}" does not send players to the next stage. Set how many advance in its settings.`);
+      if (state.matches.some((m) => m.stageId === prev.id && m.status !== "done" && !m.bye)) return fail(`Finish every match in "${prev.name}" first.`);
+      if (prev.kind === "swiss" && Math.max(...state.matches.filter((m) => m.stageId === prev.id).map((m) => m.round)) < (prev.rounds || 3)) return fail(`Make all ${prev.rounds || 3} rounds of "${prev.name}" first.`);
+      if (prev.kind === "knockout" || prev.kind === "double_elim" || prev.advance < 1) return fail(`"${prev.name}" does not send players to the next stage. Set how many advance in its settings.`);
       ids = shuffle(standings(state, prev.id).flatMap((t) => t.rows.filter((r) => r.rank <= prev.advance).map((r) => r.regId)));
     }
     if (ids.filter(Boolean).length < 2) return fail("At least 2 entries are needed to make this stage.");
   }
-  const n = ids.filter(Boolean).length;
+  const n = (ids || []).filter(Boolean).length;
   const made = [];
-  if (st.kind === "knockout") {
+  const slot = (a, b, extra) => ({ id: uid(), ...matchBase(st.categoryId, stageId), p1RegId: a, p2RegId: b, winnerRegId: b ? null : a, status: b ? "scheduled" : "done", bye: !b, ...extra });
+  if (st.kind === "swiss") {
+    swissRound(state, st, round, ids, shuffle).forEach(([a, b], k) => made.push(slot(a, b, { round, roundLabel: `Round ${round}`, seq: k })));
+  } else if (st.kind === "double_elim" && started) {
+    const { w, l } = pools;
+    if (w.length === 1 && l.length === 1) made.push(slot(w[0], l[0], { round, roundLabel: "Grand final", seq: 0 }));
+    else {
+      const sw = shuffle(w);
+      const sl = shuffle(l);
+      if (sw.length >= 2 || sl.length === 0) for (let k = 0; k < Math.ceil(sw.length / 2); k++) made.push(slot(sw[2 * k], sw[2 * k + 1] ?? null, { round, roundLabel: `Winners, round ${round}`, seq: k }));
+      if (sl.length >= 2) {
+        const lab = sw.length === 0 && sl.length === 2 ? "Decider" : `Losers, round ${round}`;
+        for (let k = 0; k < Math.ceil(sl.length / 2); k++) made.push(slot(sl[2 * k], sl[2 * k + 1] ?? null, { round, roundLabel: lab, seq: 100 + k }));
+      }
+    }
+  } else if (st.kind === "double_elim") {
+    for (let k = 0; k < Math.ceil(ids.length / 2); k++) { if (ids[2 * k]) made.push(slot(ids[2 * k], ids[2 * k + 1] ?? null, { round: 1, roundLabel: "Winners, round 1", seq: k })); }
+  } else if (st.kind === "knockout") {
+    if (st.thirdPlace && started && n === 2) {
+      const semis = mine.filter((m) => m.round === round - 1 && !m.thirdPlace).sort((a, b) => a.seq - b.seq);
+      if (semis.length === 2 && semis.every((m) => !m.bye)) {
+        const loser = (m) => (m.winnerRegId === m.p1RegId ? m.p2RegId : m.p1RegId);
+        made.push({ id: uid(), ...matchBase(st.categoryId, stageId), round, roundLabel: "Third place", seq: 50, p1RegId: loser(semis[0]), p2RegId: loser(semis[1]), status: "scheduled", bye: false, thirdPlace: true });
+      }
+    }
     const label = roundLabel(n, round);
     for (let k = 0; k < Math.ceil(ids.length / 2); k++) {
       const a = ids[2 * k];
@@ -648,7 +685,7 @@ export async function setSchedule(matchId, when) {
 function resultLocked(m) {
   const st = stageById(m.stageId);
   if (laterStageHasMatches(st)) return "A later stage is already made. Clear it to change earlier results.";
-  if (st.kind === "knockout" && state.matches.some((x) => x.stageId === m.stageId && x.round > m.round)) return "The next round is already made. Clear this stage to change earlier results.";
+  if (["knockout", "swiss", "double_elim"].includes(st.kind) && state.matches.some((x) => x.stageId === m.stageId && x.round > m.round)) return "The next round is already made. Clear this stage to change earlier results.";
   return null;
 }
 

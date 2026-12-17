@@ -81,12 +81,12 @@ const mapTournament = (r) => ({
   regOpen: r.reg_open, createdAt: r.created_at,
 });
 const mapCategory = (r) => ({ id: r.id, tournamentId: r.tournament_id, sport: r.sport, name: r.name, gender: r.gender, format: r.format, minAge: r.min_age, maxAge: r.max_age, fee: r.fee });
-const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11, tieFormat: r.tie_format ?? null, published: !!r.published });
+const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11, tieFormat: r.tie_format ?? null, rounds: r.rounds ?? null, thirdPlace: !!r.third_place, published: !!r.published });
 const mapMatch = (r) => ({
   id: r.id, categoryId: r.category_id, stageId: r.stage_id, groupNo: r.group_no, scheduledAt: r.scheduled_at,
   round: r.round, roundLabel: r.round_label, seq: r.seq,
   p1RegId: r.p1_reg_id, p2RegId: r.p2_reg_id, score1: r.score1, score2: r.score2,
-  winnerRegId: r.winner_reg_id, status: r.status, bye: r.bye, note: r.note, games: r.games ?? null, resultType: r.result_type || "played",
+  winnerRegId: r.winner_reg_id, status: r.status, bye: r.bye, thirdPlace: !!r.third_place, note: r.note, games: r.games ?? null, resultType: r.result_type || "played",
 });
 const mapPlayer = (r) => ({ id: r.id, accountId: r.account_id, name: r.name, dob: r.dob, gender: r.gender, society: r.society, relation: r.relation, tshirt: r.tshirt || "", photo: r.photo || "" });
 const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, teamId: r.team_id ?? null, partnerName: r.partner_name, seed: r.seed ?? null, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at });
@@ -327,11 +327,11 @@ export const deleteCategory = (id) => rpc("delete_category", { p_id: id });
 export const addStarterCategories = (tournamentId) => rpc("add_starter_categories", { p_tournament: tournamentId });
 
 // ---------- stages: the structure of rounds ----------
-export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints, tieFormat }) {
+export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints, tieFormat, rounds, thirdPlace }) {
   return withId(await rpc("save_stage", {
     p_id: id || null, p_category: categoryId, p_name: name || "", p_kind: kind,
     p_groups: Number(groups ?? 1), p_legs: Number(legs ?? 1), p_advance: Number(advance ?? 0),
-    p_best_of: bestOf ? Number(bestOf) : null, p_game_points: Number(gamePoints || 11), p_tie_format: tieFormat || null,
+    p_best_of: bestOf ? Number(bestOf) : null, p_game_points: Number(gamePoints || 11), p_tie_format: tieFormat || null, p_rounds: rounds ? Number(rounds) : null, p_third_place: !!thirdPlace,
   }));
 }
 export const publishStage = (stageId, published) => rpc("publish_stage", { p_stage: stageId, p_published: !!published });

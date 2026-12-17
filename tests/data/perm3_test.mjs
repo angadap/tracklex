@@ -20,7 +20,7 @@ t("make stage 1 two round-robin groups, top 2 advance", await db.saveStage({id:s
 const st2=(await db.saveStage({categoryId:cat,name:"Knockout",kind:"knockout"})).id;
 is("stages in order", db.stagesOf(S(),cat).map(s=>s.name).join(), "Groups,Knockout");
 t("0 groups refused", await db.saveStage({categoryId:cat,name:"x",kind:"round_robin",groups:0}),false,/groups/);
-t("unknown kind refused", await db.saveStage({categoryId:cat,name:"x",kind:"swiss"}),false,/format/);
+t("unknown kind refused", await db.saveStage({categoryId:cat,name:"x",kind:"ladder"}),false,/format/);
 // players
 const regs=[];
 for (let i=0;i<8;i++){ await db.signUp({name:"P"+i,mobile:"98765000"+String(i).padStart(2,"0"),pin:"4321"}); await db.savePlayer({name:"P"+i,dob:"1996-05-10",gender:"M",society:"K",relation:"self"}); const pid=S().players.find(p=>p.name==="P"+i).id; t("P"+i+" enters", await db.register({playerId:pid,categoryId:cat}),true); regs.push(S().registrations.find(r=>r.playerId===pid).id); await db.signOut(); }

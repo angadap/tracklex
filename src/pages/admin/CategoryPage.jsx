@@ -16,7 +16,7 @@ const toLocal = (iso) => {
 };
 const fromLocal = (v) => (v ? new Date(v).toISOString() : null);
 
-const blankStage = { name: "", kind: "knockout", groups: 1, legs: 1, advance: 0, bestOf: null, gamePoints: 11, tieFormat: null };
+const blankStage = { name: "", kind: "knockout", groups: 1, legs: 1, advance: 0, bestOf: null, gamePoints: 11, tieFormat: null, rounds: 3, thirdPlace: false };
 
 export default function CategoryPage() {
   const { cid } = useParams();
@@ -242,7 +242,7 @@ export default function CategoryPage() {
 
                   {mayDraw && (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {st.kind !== "custom" && !(st.kind === "round_robin" && ms.length) && (
+                      {st.kind !== "custom" && !(st.kind === "round_robin" && ms.length) && (   /* knockout, Swiss and double elimination make one round at a time */
                         <Btn className="h-11 flex-1 px-4 text-sm" onClick={() => run(generateStage(st.id))}>
                           <Shuffle size={16} aria-hidden="true" /> {ms.length ? "Make next round" : "Make matches"}
                         </Btn>
@@ -266,7 +266,7 @@ export default function CategoryPage() {
 
                 {ms.length > 0 && (
                   <div className="mt-3">
-                    {st.kind !== "knockout" && <StandingsTable db={db} stage={st} />}
+                    {st.kind !== "knockout" && st.kind !== "double_elim" && <StandingsTable db={db} stage={st} />}
                     <MatchesByRound db={db} matches={ms} onPick={mayDraw || mayScore ? openMatch : undefined} />
                   </div>
                 )}
@@ -327,7 +327,16 @@ export default function CategoryPage() {
                 </Field>
               </div>
             )}
-            {stageForm.kind !== "knockout" && (
+            {stageForm.kind === "swiss" && (
+              <Field label="Number of rounds" hint="Players are paired afresh each round. 3 to 5 rounds suit most groups."><input className={inputCls} inputMode="numeric" value={stageForm.rounds ?? 3} onChange={(e) => setStageForm({ ...stageForm, rounds: e.target.value })} /></Field>
+            )}
+            {stageForm.kind === "knockout" && (
+              <label className="flex items-center gap-3 rounded-xl bg-surface-2 px-3.5 py-3 text-sm font-semibold">
+                <input type="checkbox" className="accent-black" checked={!!stageForm.thirdPlace} onChange={(e) => setStageForm({ ...stageForm, thirdPlace: e.target.checked })} />
+                Add a third-place match between the semi-final losers
+              </label>
+            )}
+            {stageForm.kind !== "knockout" && stageForm.kind !== "double_elim" && (
               <Field label={stageForm.kind === "round_robin" ? "Advance from each group" : "Advance to the next stage"} hint="0 means nobody moves on (this is the last stage).">
                 <input className={inputCls} inputMode="numeric" value={stageForm.advance} onChange={(e) => setStageForm({ ...stageForm, advance: e.target.value })} />
               </Field>

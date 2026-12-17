@@ -8,7 +8,7 @@ create schema auth; create table auth.users (id uuid primary key default gen_ran
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 grant usage on schema public to anon, authenticated, service_role; grant usage on schema auth to anon, authenticated, service_role;
 `);
-for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams"]) {
+for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams","0012_swiss_double_third"]) {
   try { await db.exec(fs.readFileSync(M+f+".sql","utf8")); console.log("applied", f); }
   catch (e) { console.log("MIGRATION FAILED", f, e.message); process.exit(2); }
 }
@@ -55,7 +55,7 @@ await expectFail("scorer cannot edit stages", orgScorer, "select save_stage($1,$
 await expectOk("admin turns stage 1 into groups (2 groups, 2 advance)", admin, "select save_stage($1,$2,'Groups','round_robin',2,1,2)", [st1,catRR]);
 const st2 = (await as(admin,"select save_stage(null,$1,'Knockout','knockout',1,1,0) as id",[catRR])).rows[0].id;
 check("second stage is ordered after the first", (await stagesOf(catRR)).map(s=>s.name).join()==="Groups,Knockout");
-await expectFail("bad kind rejected", admin, "select save_stage(null,$1,'X','swiss',1,1,0)", [catRR], /format/);
+await expectFail("bad kind rejected", admin, "select save_stage(null,$1,'X','ladder',1,1,0)", [catRR], /format/);
 await expectFail("0 groups rejected", admin, "select save_stage(null,$1,'X','round_robin',0,1,0)", [catRR], /groups/);
 
 // ---- entries
@@ -383,5 +383,97 @@ check("auth_attempt not callable by users", !(await as(admin,"select auth_attemp
   check("rubbers hidden while the stage is a draft", (await as(null,"select * from rubbers where match_id=$1",[sf2[0].id])).rows.length===0);
   await as(orgDraws,"select publish_stage($1,true)",[stT]);
   check("rubbers visible once published", (await as(null,"select * from rubbers where match_id=$1",[sf2[0].id])).rows.length===3);
+}
+
+// ---- 0012: Swiss, double elimination, third place
+{
+  const setup = async (label, n) => { const c = await mk(label); const st = (await stagesOf(c))[0].id; const regs=[];
+    for (let i=0;i<n;i++) { const r=await as(players[i].acc,"select register_entry($1,$2,'') as id",[players[i].pl,c]); regs.push(r.rows[0].id); } return {c,st,regs}; };
+  const play = async (st, pickP1) => { const ms = await su("select * from matches where stage_id=$1 and status<>'done' and not bye order by round, seq",[st]);
+    for (const m of ms) await as(orgScorer,"select save_score($1,$2,$3,'')",[m.id, pickP1(m)?2:0, pickP1(m)?0:2]); return ms.length; };
+  // ---- Swiss, 5 players (odd), 3 rounds
+  { const {c,st} = await setup("Swiss",5);
+    await expectFail("bad Swiss rounds refused", admin, "select save_stage($1,$2,'S','swiss',1,1,0,null,11,null,21,false)", [st,c], /1 and 20/);
+    await expectOk("stage becomes Swiss with 3 rounds", admin, "select save_stage($1,$2,'S','swiss',1,1,0,null,11,null,3,false)", [st,c]);
+    check("rounds stored", (await su("select kind, rounds from stages where id=$1",[st]))[0].rounds===3);
+    await expectOk("Swiss round 1", orgDraws, "select generate_stage($1)", [st]);
+    let ms = await su("select * from matches where stage_id=$1 and round=1",[st]);
+    check("round 1: 2 matches and 1 bye", ms.length===3 && ms.filter(m=>m.bye).length===1);
+    await expectFail("next round needs results", orgDraws, "select generate_stage($1)", [st], /Finish every match/);
+    await play(st, ()=>true);
+    for (const r of [2,3]) { await expectOk("Swiss round "+r, orgDraws, "select generate_stage($1)", [st]); await play(st, ()=>true); }
+    await expectFail("only 3 rounds", orgDraws, "select generate_stage($1)", [st], /All 3 Swiss rounds/);
+    const all = await su("select * from matches where stage_id=$1 and not bye",[st]);
+    const pairs = new Set(all.map(m=>[m.p1_reg_id,m.p2_reg_id].sort().join()));
+    check("nobody meets twice in 3 rounds of 5", pairs.size===all.length);
+    const byes = await su("select p1_reg_id from matches where stage_id=$1 and bye",[st]);
+    check("3 byes go to 3 different players", byes.length===3 && new Set(byes.map(b=>b.p1_reg_id)).size===3);
+    await expectOk("publish for the public table", orgDraws, "select publish_stage($1,true)", [st]);
+    const tab = (await as(null,"select * from stage_standings($1) order by rank",[st])).rows;
+    check("table counts byes as wins", tab.length===5 && tab.every(r=>r.played===3) && tab.reduce((a,r)=>a+r.won,0)===all.length+3);
+    await expectFail("scores of an earlier round are locked once the next round exists", orgScorer, "select save_score($1,2,0,'')", [all[0].id], /next round/);
+  }
+  // ---- Swiss then a next stage takes the top players
+  { const {c,st} = await setup("Swiss to KO",4);
+    await as(admin,"select save_stage($1,$2,'S','swiss',1,1,2,null,11,null,2,false)",[st,c]);
+    const st2 = (await as(admin,"select save_stage(null,$1,'Final','knockout',1,1,0) as id",[c])).rows[0].id;
+    await as(orgDraws,"select generate_stage($1)",[st]); await play(st,()=>true);
+    await expectFail("next stage waits for all Swiss rounds", orgDraws, "select generate_stage($1)", [st2], /Make all 2 rounds/);
+    await as(orgDraws,"select generate_stage($1)",[st]); await play(st,()=>true);
+    await expectOk("top 2 of the Swiss go to the final", orgDraws, "select generate_stage($1)", [st2]);
+    check("final has 2 players", (await su("select * from matches where stage_id=$1",[st2])).length===1);
+  }
+  // ---- double elimination, 4 players, favourites win; then a decider
+  { const {c,st,regs} = await setup("Double",4);
+    await as(admin,"select save_stage($1,$2,'D','double_elim',1,1,5)",[st,c]);
+    check("double elimination never advances anyone", (await su("select advance from stages where id=$1",[st]))[0].advance===0);
+    await expectOk("round 1", orgDraws, "select generate_stage($1)", [st]);
+    await play(st, ()=>true);
+    await expectOk("round 2: winners and losers brackets", orgDraws, "select generate_stage($1)", [st]);
+    let ms = await su("select round_label from matches where stage_id=$1 and round=2 order by seq",[st]);
+    check("round 2 has a winners match and a losers match", ms.length===2 && ms.some(m=>/Winners/.test(m.round_label)) && ms.some(m=>/Losers/.test(m.round_label)));
+    await play(st, ()=>true);
+    await expectOk("round 3: the unbeaten player waits, one-defeat players meet", orgDraws, "select generate_stage($1)", [st]);
+    ms = await su("select round_label from matches where stage_id=$1 and round=3",[st]);
+    check("round 3 is one losers match", ms.length===1 && /Losers/.test(ms[0].round_label));
+    await play(st, ()=>true);
+    await expectOk("grand final", orgDraws, "select generate_stage($1)", [st]);
+    ms = await su("select * from matches where stage_id=$1 and round=4",[st]);
+    check("grand final: unbeaten v one-defeat", ms.length===1 && ms[0].round_label==="Grand final");
+    await as(orgScorer,"select save_score($1,0,2,'')",[ms[0].id]);   // the one-defeat player wins: both have one defeat
+    await expectOk("decider", orgDraws, "select generate_stage($1)", [st]);
+    ms = await su("select * from matches where stage_id=$1 and round=5",[st]);
+    check("decider between the two", ms.length===1 && ms[0].round_label==="Decider");
+    await as(orgScorer,"select save_score($1,2,0,'')",[ms[0].id]);
+    await expectFail("then there is a champion", orgDraws, "select generate_stage($1)", [st], /champion/);
+  }
+  // ---- double elimination, 5 players: byes are not defeats
+  { const {c,st} = await setup("Double 5",5);
+    await as(admin,"select save_stage($1,$2,'D','double_elim',1,1,0)",[st,c]);
+    await as(orgDraws,"select generate_stage($1)",[st]);
+    let rounds=1;
+    for (; rounds<12; rounds++) { await play(st, ()=>true); const r = await as(orgDraws,"select generate_stage($1)",[st]); if (!r.ok) { check("5-player double elimination ends with a champion (after "+rounds+" rounds)", /champion/.test(r.error), r.error); break; } }
+    check("finished within 12 rounds", rounds<12);
+  }
+  // ---- third place
+  { const {c,st,regs} = await setup("Third",4);
+    await as(admin,"select save_stage($1,$2,'K','knockout',1,1,0,null,11,null,null,true)",[st,c]);
+    check("third_place stored", (await su("select third_place from stages where id=$1",[st]))[0].third_place===true);
+    await as(orgDraws,"select generate_stage($1)",[st]);
+    const semis = await su("select * from matches where stage_id=$1 and round=1 order by seq",[st]);
+    await play(st, ()=>true);
+    await expectOk("final and third-place match", orgDraws, "select generate_stage($1)", [st]);
+    const r2 = await su("select * from matches where stage_id=$1 and round=2 order by seq",[st]);
+    const third = r2.find(m=>m.third_place);
+    check("round 2 has a final and a third-place match", r2.length===2 && !!third && r2.some(m=>!m.third_place));
+    check("third place is between the semi-final losers", [third.p1_reg_id,third.p2_reg_id].sort().join()===[semis[0].p2_reg_id,semis[1].p2_reg_id].sort().join());
+    await expectFail("final needs both matches done", orgDraws, "select generate_stage($1)", [st], /Finish every match/);
+    await play(st, ()=>true);
+    await expectFail("after final and third place: champion, no extra match", orgDraws, "select generate_stage($1)", [st], /champion/);
+    check("no extra matches were made", (await su("select * from matches where stage_id=$1",[st])).length===4);
+    const no3 = await setup("No third",4);
+    await as(orgDraws,"select generate_stage($1)",[no3.st]); await play(no3.st,()=>true); await as(orgDraws,"select generate_stage($1)",[no3.st]);
+    check("without the option there is only a final", (await su("select * from matches where stage_id=$1 and round=2",[no3.st])).length===1);
+  }
 }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

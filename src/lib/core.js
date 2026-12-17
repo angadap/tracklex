@@ -97,6 +97,8 @@ export const stagesOf = (s, categoryId) => s.stages.filter((x) => x.categoryId =
 export const STAGE_KINDS = [
   { key: "knockout", label: "Knockout", note: "Lose and you are out. Random draw, byes if the number is odd, a new round each time." },
   { key: "round_robin", label: "Round robin", note: "Everyone plays everyone in their group. Use several groups to split a big field." },
+  { key: "swiss", label: "Swiss", note: "A fixed number of rounds. Each round pairs players with similar results who have not met yet. Nobody is knocked out." },
+  { key: "double_elim", label: "Double elimination", note: "You are out after two defeats. Winners play winners, one-defeat players play each other, then a grand final." },
   { key: "custom", label: "Custom", note: "You create every match slot yourself: any pairing, any round name, any time." },
 ];
 export const kindLabel = (k) => STAGE_KINDS.find((x) => x.key === k)?.label || k;
@@ -104,7 +106,9 @@ export const groupName = (n) => (n ? `Group ${String.fromCharCode(64 + n)}` : ""
 export function stageSummary(st) {
   const tie = TIE_FORMATS.find((f) => f.key === st.tieFormat);
   const play = (tie ? ` · ${tie.label.toLowerCase()}` : "") + (st.bestOf ? ` · best of ${st.bestOf}, games to ${st.gamePoints || 11}` : "");
-  if (st.kind === "knockout") return `Knockout${play}`;
+  if (st.kind === "knockout") return `Knockout${st.thirdPlace ? " · third-place match" : ""}${play}`;
+  if (st.kind === "double_elim") return `Double elimination${play}`;
+  if (st.kind === "swiss") return `Swiss · ${st.rounds || 3} rounds${st.advance ? ` · top ${st.advance} advance` : ""}${play}`;
   if (st.kind === "custom") return `Custom${st.advance ? ` · top ${st.advance} advance` : ""}${play}`;
   const g = st.groups > 1 ? `${st.groups} groups · ` : "";
   return `Round robin · ${g}${st.legs === 2 ? "play twice · " : ""}${st.advance ? `top ${st.advance} advance` : "no one advances"}${play}`;
@@ -149,8 +153,75 @@ export const stageMatches = (s, stageId) => s.matches.filter((m) => m.stageId ==
 export const stageHasMatches = (s, stageId) => s.matches.some((m) => m.stageId === stageId);
 export const stageIsDone = (s, stageId) => {
   const ms = stageMatches(s, stageId);
-  return ms.length > 0 && ms.every((m) => m.bye || m.status === "done");
+  if (!(ms.length > 0 && ms.every((m) => m.bye || m.status === "done"))) return false;
+  const st = s.stages.find((x) => x.id === stageId);
+  if (st?.kind === "swiss") return Math.max(...ms.map((m) => m.round)) >= (st.rounds || 3);   // every round must be made
+  if (st?.kind === "double_elim") { const { w, l } = doubleElimPools(s, stageId); return w.length + l.length <= 1; }
+  return true;
 };
+
+// Double elimination: players with no defeat (w) and with exactly one defeat (l); two defeats = out. Byes are not defeats.
+export function doubleElimPools(s, stageId) {
+  const ms = stageMatches(s, stageId);
+  const seen = new Set(ms.flatMap((m) => [m.p1RegId, m.p2RegId]).filter(Boolean));
+  const w = [];
+  const l = [];
+  for (const id of seen) {
+    const losses = ms.filter((m) => !m.bye && m.winnerRegId && (m.p1RegId === id || m.p2RegId === id) && m.winnerRegId !== id).length;
+    if (losses === 0) w.push(id); else if (losses === 1) l.push(id);
+  }
+  return { w, l };
+}
+
+// Next Swiss round as pairs [a, b] (b = null: bye). Mirrors the SQL function swiss_round. `first` is the round-1 order (seeds first).
+export function swissRound(s, st, round, first, shuffle) {
+  const pairs = [];
+  let ids;
+  let bye = null;
+  if (round === 1) {
+    ids = [...first];
+    if (ids.length % 2) bye = ids.pop();
+    const h = ids.length / 2;
+    const arr = [];
+    for (let i = 0; i < h; i++) arr.push(ids[i], ids[h + i]);
+    const sep = ids.length ? separateSocieties(s, arr, []) : [];
+    for (let i = 0; i < sep.length; i += 2) pairs.push([sep[i], sep[i + 1]]);
+  } else {
+    const rows = standings(s, st.id).flatMap((t) => t.rows);
+    const rank = shuffle(rows).sort((a, b) => b.won - a.won || b.gf - b.ga - (a.gf - a.ga) || b.gf - a.gf).map((r) => r.regId);
+    const ms = stageMatches(s, st.id);
+    if (rank.length % 2) {
+      let i = rank.length - 1;
+      while (i >= 0 && ms.some((m) => m.bye && m.p1RegId === rank[i])) i--;
+      if (i < 0) i = rank.length - 1;
+      bye = rank.splice(i, 1)[0];
+    }
+    const met = (a, b) => ms.some((m) => !m.bye && ((m.p1RegId === a && m.p2RegId === b) || (m.p1RegId === b && m.p2RegId === a)));
+    // pair in rank order with someone not met yet, backtracking when needed (small fields); otherwise greedy
+    const solve = (list) => {
+      if (!list.length) return [];
+      const [a, ...others] = list;
+      for (let j = 0; j < others.length; j++) {
+        if (met(a, others[j])) continue;
+        const sub = solve([...others.slice(0, j), ...others.slice(j + 1)]);
+        if (sub) return [[a, others[j]], ...sub];
+      }
+      return null;
+    };
+    const solved = rank.length <= 24 ? solve(rank) : null;
+    if (solved) pairs.push(...solved);
+    else {
+      while (rank.length) {
+        const a = rank.shift();
+        let j = rank.findIndex((b) => !met(a, b));
+        if (j < 0) j = 0;   // a rematch is unavoidable
+        pairs.push([a, rank.splice(j, 1)[0]]);
+      }
+    }
+  }
+  if (bye) pairs.push([bye, null]);
+  return pairs;
+}
 
 // Table of a round-robin or custom stage, one table per group. Order: wins, game difference, games won, then entry id (stable).
 export function standings(s, stageId) {
@@ -162,7 +233,9 @@ export function standings(s, stageId) {
     if (!gm.has(id)) gm.set(id, { regId: id, played: 0, won: 0, lost: 0, gf: 0, ga: 0 });
     return gm.get(id);
   };
+  const swiss = s.stages.find((x) => x.id === stageId)?.kind === "swiss";
   for (const m of stageMatches(s, stageId)) {
+    if (m.bye && swiss && m.p1RegId) { const a = row(m.groupNo, m.p1RegId); a.played++; a.won++; continue; }   // a Swiss bye counts as a win
     if (m.p1RegId) row(m.groupNo, m.p1RegId);
     if (m.p2RegId) row(m.groupNo, m.p2RegId);
     if (m.status === "done" && !m.bye && m.p1RegId && m.p2RegId) {
@@ -190,8 +263,13 @@ export function champion(s, categoryId) {
   if (!made.length) return null;
   const last = made[made.length - 1];
   if (stages[stages.length - 1].id !== last.id) return null;
+  if (last.kind === "double_elim") {
+    if (!stageIsDone(s, last.id)) return null;
+    const { w, l } = doubleElimPools(s, last.id);
+    return w.length + l.length === 1 ? (w[0] || l[0]) : null;
+  }
   if (last.kind === "knockout") {
-    const ms = stageMatches(s, last.id);
+    const ms = stageMatches(s, last.id).filter((m) => !m.thirdPlace);
     const top = Math.max(...ms.map((m) => m.round));
     const cur = ms.filter((m) => m.round === top);
     return cur.length === 1 && cur[0].status === "done" && cur[0].p2RegId ? cur[0].winnerRegId : null;
