@@ -1,0 +1,71 @@
+import json
+from playwright.sync_api import sync_playwright
+S="/tmp"
+seed=json.load(open(S+"/seed.json"))
+ok=bad=0
+def chk(n,c):
+    global ok,bad
+    print(("PASS " if c else "FAIL ")+n); ok+=bool(c); bad+=(not c)
+B="http://localhost:4181"
+with sync_playwright() as p:
+    b=p.chromium.launch(); ctx=b.new_context(viewport={"width":390,"height":844})
+    ctx.add_init_script("(()=>{const s="+json.dumps(seed)+"; if(!localStorage.getItem('warje.db.v1')) for (const k in s) localStorage.setItem(k,s[k]);})()")
+    pg=ctx.new_page()
+    errs=[]; pg.on("console",lambda m: errs.append(m.text) if m.type=="error" else None); pg.on("pageerror",lambda e: errs.append(str(e)))
+    pg.goto(B+"/staff")
+    pg.locator('input').nth(0).fill("admin"); pg.locator('input[type=password]').fill("admin123")
+    pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
+    pg.goto(B+"/admin/tournaments"); pg.get_by_text("Warje Olympics 2026").first.click(); pg.get_by_text("Open · Men singles").click(); pg.wait_for_timeout(300)
+    pg.get_by_role("button",name="Edit Knockout").click(); sh=pg.get_by_role("dialog")
+    chk("scoring choice is offered", sh.get_by_text("How are scores entered?").count()>0)
+    sh.get_by_label("How are scores entered?").select_option("3")
+    chk("points per game appears", sh.get_by_label("Points per game").count()>0)
+    pg.screenshot(path=S+"/b_stage_sheet.png")
+    sh.get_by_role("button",name="Save stage").click(); pg.wait_for_timeout(300)
+    chk("summary shows best of 3", pg.get_by_text("Knockout · best of 3, games to 11").count()>0)
+    pg.get_by_role("button",name="Make matches").first.click(); pg.wait_for_timeout(400)
+    # match 1: played, invalid then valid
+    pg.get_by_text("To be played").first.click(); sh=pg.get_by_role("dialog")
+    chk("three game rows shown", sh.get_by_text("G1",exact=True).count()==1 and sh.get_by_text("G3",exact=True).count()==1)
+    ins=sh.locator("input[inputmode=numeric]")
+    n=ins.count()
+    g=lambda i,k: ins.nth(n-6+i*2+k)
+    g(0,0).fill("11"); g(0,1).fill("10")
+    sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(200)
+    chk("11-10 is refused with a clear message", sh.get_by_text("Game 1: a game goes to 11 points and must be won by 2 clear points.").count()>0)
+    g(0,0).fill("11"); g(0,1).fill("7"); g(1,0).fill("9"); g(1,1).fill("11")
+    chk("live hint asks for the remaining game", sh.get_by_text("Nobody has won 2 games yet.").count()>0)
+    g(2,0).fill("12"); g(2,1).fill("10")
+    chk("live hint names the winner", sh.get_by_text("wins 2–1").count()>0)
+    pg.screenshot(path=S+"/b_score_sheet.png")
+    sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(300)
+    chk("per-game points shown on the match", pg.get_by_text("11–7, 9–11, 12–10").count()>0)
+    # match 2: walkover
+    pg.get_by_text("To be played").first.click(); sh=pg.get_by_role("dialog")
+    sh.get_by_role("radio",name="Walkover").click()
+    sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(200)
+    chk("walkover without a winner is refused", sh.get_by_text("Choose who wins the walkover.").count()>0)
+    sh.locator("input[name=winner]").nth(1).check()
+    sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(300)
+    chk("walkover shown", pg.get_by_text("Walkover").count()>0)
+    # match 3: retired
+    pg.get_by_text("To be played").first.click(); sh=pg.get_by_role("dialog")
+    sh.get_by_role("radio",name="Retired").click()
+    ins=sh.locator("input[inputmode=numeric]"); n=ins.count()
+    ins.nth(n-6).fill("11"); ins.nth(n-5).fill("4"); ins.nth(n-4).fill("3"); ins.nth(n-3).fill("2")
+    sh.locator("input[name=winner]").nth(0).check()
+    sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(300)
+    chk("retired shown with games", pg.get_by_text("Retired").count()>0 and pg.get_by_text("11–4, 3–2").count()>0)
+    # reopen a finished match: values come back
+    pg.get_by_text("11–7, 9–11, 12–10").click(); sh=pg.get_by_role("dialog")
+    chk("saved games load back", sh.locator("input[inputmode=numeric]").evaluate_all("els=>els.map(e=>e.value).join(',')").endswith("11,7,9,11,12,10"))
+    sh.get_by_role("button",name="Clear result").click(); pg.wait_for_timeout(300)
+    chk("cleared result no longer shows games", pg.get_by_text("11–7, 9–11, 12–10").count()==0)
+    pg.screenshot(path=S+"/b_matches.png",full_page=True)
+    # public page shows the games too
+    pg.goto(B+"/sport/table-tennis"); pg.get_by_text("Warje Olympics 2026").click(); pg.wait_for_timeout(300)
+    chk("public page shows per-game points", pg.get_by_text("11–4, 3–2").count()>0)
+    chk("no console errors", not errs)
+    if errs: print(errs[:3])
+    b.close()
+print(f"\n{ok} passed, {bad} failed")

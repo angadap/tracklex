@@ -1,4 +1,4 @@
-import { entryName, dateTimeText } from "../lib/db.js";
+import { entryName, dateTimeText, resultNote, gamesText } from "../lib/db.js";
 
 function Side({ name, score, win, dim }) {
   return (
@@ -23,10 +23,11 @@ export default function MatchRow({ m, db, onClick, mine }) {
       <div className="my-1 h-px bg-hair" />
       <Side name={b} score={m.bye ? "" : m.score2} win={done && m.winnerRegId === m.p2RegId} dim={m.bye} />
       <p className="mt-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">
-        {m.bye ? "Advances without playing" : done ? "Final score, games won" : m.scheduledAt ? dateTimeText(m.scheduledAt) : "To be played"}
+        {m.bye ? "Advances without playing" : done ? (resultNote(m) || "Final score, games won") : m.scheduledAt ? dateTimeText(m.scheduledAt) : "To be played"}
         {done && m.scheduledAt ? ` · ${dateTimeText(m.scheduledAt)}` : ""}{m.note ? ` · ${m.note}` : ""}
         {mine ? " · Your match" : ""}
       </p>
+      {done && gamesText(m) && <p className="mt-1 text-[13px] font-semibold tabular-nums text-soft">{gamesText(m)}</p>}
     </Tag>
   );
 }

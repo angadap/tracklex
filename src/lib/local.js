@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { SPORTS } from "../data/sports.js";
 import {
   ok, fail, isEligible, me, isAdmin, isStaffAccount, canManage, can, PERMS, deriveEntries,
-  stagesOf, standings, stageIsDone, tournamentById,
+  stagesOf, standings, stageIsDone, tournamentById, BEST_OF_CHOICES, GAME_POINT_CHOICES, gamesToWin, gameOk, scoreFromGames,
 } from "./core.js";
 
 const KEY = "warje.db.v1";
@@ -23,7 +23,7 @@ const initial = () => ({
   categories: [], // { id, tournamentId, sport, name, gender: "M" | "F" | "X", format: "singles" | "doubles", minAge, maxAge, fee }
   registrations: [], // { id, playerId, categoryId, partnerName, paid, paidAt, createdAt }
   stages: [], // { id, categoryId, seq, name, kind: "knockout" | "round_robin" | "custom", groups, legs, advance }
-  matches: [], // { id, categoryId, stageId, groupNo, scheduledAt, round, roundLabel, seq, p1RegId, p2RegId, score1, score2, winnerRegId, status, bye, note }
+  matches: [], // { id, categoryId, stageId, groupNo, scheduledAt, round, roundLabel, seq, p1RegId, p2RegId, score1, score2, winnerRegId, status, bye, note, games, resultType }
   entries: [], // derived: public names per entry
   session: null, // accountId
   guest: false, // browsing without an account
@@ -387,7 +387,7 @@ const stageSport = (id) => categorySport(stageById(id)?.categoryId);
 const hasMatches = (stageId) => state.matches.some((m) => m.stageId === stageId);
 const laterStageHasMatches = (st) => stagesOf(state, st.categoryId).some((x) => x.seq > st.seq && hasMatches(x.id));
 
-export async function saveStage({ id, categoryId, name, kind, groups, legs, advance }) {
+export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints }) {
   if (!categorySport(categoryId)) return fail("Category not found.");
   const e = need(categorySport(categoryId), "categories");
   if (e) return e;
@@ -400,16 +400,20 @@ export async function saveStage({ id, categoryId, name, kind, groups, legs, adva
   if (!Number.isInteger(g) || g < 1 || g > 16) return fail("Choose between 1 and 16 groups.");
   if (![1, 2].includes(l)) return fail("Choose single or double round robin.");
   if (!Number.isInteger(adv) || adv < 0 || adv > 64) return fail("Enter how many players advance (0 to 64).");
+  const bo = bestOf ? Number(bestOf) : null;
+  const gp = Number(gamePoints || 11);
+  if (bo !== null && !BEST_OF_CHOICES.includes(bo)) return fail("Choose best of 1, 3, 5 or 7 games.");
+  if (!GAME_POINT_CHOICES.includes(gp)) return fail("Choose 11, 15 or 21 points per game.");
   if (!id) {
     const seq = Math.max(0, ...stagesOf(state, categoryId).map((s) => s.seq)) + 1;
-    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv };
+    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp };
     commit({ ...state, stages: [...state.stages, st] });
     return ok({ id: st.id });
   }
   const old = state.stages.find((s) => s.id === id && s.categoryId === categoryId);
   if (!old) return fail("Stage not found.");
-  if (hasMatches(id) && (old.kind !== kind || old.groups !== g || old.legs !== l)) return fail("This stage already has matches. Clear them before changing its format.");
-  commit({ ...state, stages: state.stages.map((s) => (s.id === id ? { ...s, name, kind, groups: g, legs: l, advance: adv } : s)) });
+  if (hasMatches(id) && (old.kind !== kind || old.groups !== g || old.legs !== l || (old.bestOf ?? null) !== bo || (old.gamePoints ?? 11) !== gp)) return fail("This stage already has matches. Clear them before changing its format.");
+  commit({ ...state, stages: state.stages.map((s) => (s.id === id ? { ...s, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp } : s)) });
   return ok({ id });
 }
 
@@ -624,20 +628,55 @@ function resultLocked(m) {
   return null;
 }
 
-export async function saveScore(matchId, { score1, score2, note }) {
+export async function saveScore(matchId, { score1, score2, note, games, result, winner }) {
   const m = state.matches.find((x) => x.id === matchId);
   if (!m) return fail("Match not found.");
   const e = need(categorySport(m.categoryId), "scores");
   if (e) return e;
   if (m.bye) return fail("A bye has no score.");
   if (!m.p1RegId || !m.p2RegId) return fail("Both players must be set before entering a score.");
-  const a = Number(score1);
-  const b = Number(score2);
-  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return fail("Enter games won as whole numbers.");
-  if (a === b) return fail("A match cannot end level. Enter the final games won.");
+  const type = result || "played";
+  if (!["played", "walkover", "retired"].includes(type)) return fail("Unknown result type.");
   const locked = resultLocked(m);
   if (locked) return fail(locked);
-  commit({ ...state, matches: state.matches.map((x) => (x.id === matchId ? { ...x, score1: a, score2: b, winnerRegId: a > b ? m.p1RegId : m.p2RegId, status: "done", note: (note || "").trim() } : x)) });
+  const st = stageById(m.stageId);
+  const needed = gamesToWin(st.bestOf);
+  const winnerId = (w) => (w === 1 ? m.p1RegId : m.p2RegId);
+  let s1, s2, win, kept = null;
+  if (type === "walkover") {
+    if (![1, 2].includes(Number(winner))) return fail("Choose who wins the walkover.");
+    s1 = Number(winner) === 1 ? needed : 0;
+    s2 = Number(winner) === 2 ? needed : 0;
+    win = winnerId(Number(winner));
+  } else if (st.bestOf) {
+    const g = (games || []).map((x) => [Number(x[0]), Number(x[1])]);
+    if (type === "played") {
+      const r = scoreFromGames(g, { bestOf: st.bestOf, gamePoints: st.gamePoints || 11 });
+      if (!r.ok) return fail(r.error);
+      s1 = r.s1; s2 = r.s2; win = winnerId(r.winner);
+    } else {
+      if (!g.length) return fail("Enter the points of each game.");
+      if (g.length > st.bestOf) return fail(`This is a best of ${st.bestOf} match. Enter at most ${st.bestOf} games.`);
+      if (g.some(([x, y]) => !Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0)) return fail("Enter whole-number points for both players.");
+      if (![1, 2].includes(Number(winner))) return fail("Choose who wins because the other player retired.");
+      const gp = st.gamePoints || 11;
+      s1 = g.filter(([x, y]) => gameOk(x, y, gp) && x > y).length; s2 = g.filter(([x, y]) => gameOk(x, y, gp) && y > x).length; win = winnerId(Number(winner));
+    }
+    kept = g;
+  } else {
+    const a = Number(score1);
+    const b = Number(score2);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return fail("Enter games won as whole numbers.");
+    if (type === "retired") {
+      if (![1, 2].includes(Number(winner))) return fail("Choose who wins because the other player retired.");
+      win = winnerId(Number(winner));
+    } else {
+      if (a === b) return fail("A match cannot end level. Enter the final games won.");
+      win = a > b ? m.p1RegId : m.p2RegId;
+    }
+    s1 = a; s2 = b;
+  }
+  commit({ ...state, matches: state.matches.map((x) => (x.id === matchId ? { ...x, score1: s1, score2: s2, winnerRegId: win, status: "done", games: kept, resultType: type, note: (note || "").trim() } : x)) });
   return ok();
 }
 
@@ -649,7 +688,7 @@ export async function clearScore(matchId) {
   if (m.bye) return fail("A bye has no score.");
   const locked = resultLocked(m);
   if (locked) return fail(locked);
-  commit({ ...state, matches: state.matches.map((x) => (x.id === matchId ? { ...x, score1: null, score2: null, winnerRegId: null, status: "scheduled", note: "" } : x)) });
+  commit({ ...state, matches: state.matches.map((x) => (x.id === matchId ? { ...x, score1: null, score2: null, winnerRegId: null, status: "scheduled", games: null, resultType: "played", note: "" } : x)) });
   return ok();
 }
 

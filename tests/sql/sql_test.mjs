@@ -8,7 +8,7 @@ create schema auth; create table auth.users (id uuid primary key default gen_ran
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 grant usage on schema public to anon, authenticated, service_role; grant usage on schema auth to anon, authenticated, service_role;
 `);
-for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age"]) {
+for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores"]) {
   try { await db.exec(fs.readFileSync(M+f+".sql","utf8")); console.log("applied", f); }
   catch (e) { console.log("MIGRATION FAILED", f, e.message); process.exit(2); }
 }
@@ -208,5 +208,68 @@ check("auth_attempt not callable by users", !(await as(admin,"select auth_attemp
   await expectFail("another player cannot change them", other, "select set_player_extras($1,'L','')", [young], /not found/i);
   await expectFail("anonymous cannot change them", null, "select set_player_extras($1,'L','')", [young]);
   await expectOk("admin can", admin, "select set_player_extras($1,'XL','')", [young]);
+}
+
+// ---- 0009: best-of-N game scores, walkovers and retirements
+{
+  const cat = await mk("Best of 3"); const st = (await stagesOf(cat))[0].id;
+  await expectFail("scorer cannot set best-of (needs setup perm)", orgScorer, "select save_stage($1,$2,'KO','knockout',1,1,0,3,11)", [st,cat], /permission/);
+  await expectFail("best of 4 refused", admin, "select save_stage($1,$2,'KO','knockout',1,1,0,4,11)", [st,cat], /best of/i);
+  await expectFail("9 points per game refused", admin, "select save_stage($1,$2,'KO','knockout',1,1,0,3,9)", [st,cat], /points per game/);
+  await expectOk("stage set to best of 3, 11 points", admin, "select save_stage($1,$2,'KO','knockout',1,1,0,3,11)", [st,cat]);
+  const row = (await su("select best_of, game_points from stages where id=$1",[st]))[0];
+  check("best_of and game_points stored", row.best_of===3 && row.game_points===11);
+  for (let i=0;i<4;i++) await as(players[i].acc,"select register_entry($1,$2,'')",[players[i].pl,cat]);
+  await expectOk("generate 4-player knockout", admin, "select generate_stage($1)", [st]);
+  await expectFail("best-of cannot change once matches exist", admin, "select save_stage($1,$2,'KO','knockout',1,1,0,5,11)", [st,cat], /already has matches/);
+  const [a,b] = await su("select * from matches where stage_id=$1 and round=1 order by seq",[st]);
+  const sc = (id,games,extra="") => as(orgScorer,"select save_score($1,0,0,'',$2::jsonb"+extra+")",[id,JSON.stringify(games)]);
+  const bad = async (name, games, re) => { const r=await sc(a.id,games); check(name, !r.ok && re.test(r.error), r.ok?"(allowed!)":r.error); };
+  await bad("game to 10 is not a game", [[10,5],[11,3]], /Game 1/);
+  await bad("11-10 is not won by 2", [[11,10],[11,3]], /Game 1/);
+  await bad("13-9 is too many points", [[13,9],[11,3]], /Game 1/);
+  await bad("draw in a game", [[11,11],[11,3]], /Game 1/);
+  await bad("only one game of best of 3", [[11,5]], /Nobody has won 2/);
+  await bad("game after the match is decided", [[11,5],[11,6],[11,3]], /already decided before game 3/);
+  await bad("four games in best of 3", [[11,5],[5,11],[11,5],[11,5]], /at most 3/);
+  await bad("no games at all", [], /points of each game/);
+  await bad("text in a game", [[11,"x"],[11,3]], /Game 1/);
+  const none = await as(orgScorer,"select save_score($1,2,0,'')",[a.id]);
+  check("final-only score is refused when the stage wants games", !none.ok && /points of each game/.test(none.error), none.error);
+  await expectOk("11-7, 9-11, 12-10 -> 2-1", orgScorer, "select save_score($1,0,0,'',$2::jsonb)", [a.id, JSON.stringify([[11,7],[9,11],[12,10]])]);
+  let r = (await su("select * from matches where id=$1",[a.id]))[0];
+  check("games won are derived", r.score1===2 && r.score2===1 && r.winner_reg_id===a.p1_reg_id && r.status==="done" && r.result_type==="played");
+  check("game points are stored", JSON.stringify(r.games)===JSON.stringify([[11,7],[9,11],[12,10]]));
+  await expectOk("edit: player 2 wins 0-2", orgScorer, "select save_score($1,0,0,'',$2::jsonb)", [a.id, JSON.stringify([[5,11],[3,11]])]);
+  r = (await su("select * from matches where id=$1",[a.id]))[0];
+  check("edited result replaces the old one", r.score1===0 && r.score2===2 && r.winner_reg_id===a.p2_reg_id);
+  await expectFail("walkover needs a winner", orgScorer, "select save_score($1,0,0,'',null,'walkover',null)", [b.id], /Choose who/);
+  await expectOk("walkover for player 2", orgScorer, "select save_score($1,0,0,'',null,'walkover',2)", [b.id]);
+  r = (await su("select * from matches where id=$1",[b.id]))[0];
+  check("walkover is a 0-2 win with no games", r.score1===0 && r.score2===2 && r.games===null && r.winner_reg_id===b.p2_reg_id && r.result_type==="walkover");
+  await expectOk("retirement: p1 leads 1-0, then p2 retires, p1 wins", orgScorer, "select save_score($1,0,0,'note',$2::jsonb,'retired',1)", [b.id, JSON.stringify([[11,4],[3,2]])]);
+  r = (await su("select * from matches where id=$1",[b.id]))[0];
+  check("retired: games kept, unfinished game counts for nobody, winner as chosen", r.score1===1 && r.score2===0 && r.winner_reg_id===b.p1_reg_id && r.result_type==="retired" && r.games.length===2);
+  await expectFail("unknown result type", orgScorer, "select save_score($1,0,0,'',null,'abandoned',1)", [b.id], /Unknown result/);
+  await expectOk("clear a result", orgScorer, "select clear_score($1)", [b.id]);
+  r = (await su("select * from matches where id=$1",[b.id]))[0];
+  check("clearing wipes games and result type", r.games===null && r.score1===null && r.status==="scheduled" && r.result_type==="played");
+  // a stage with no best-of still takes final scores, plus walkover/retired
+  const cat2 = await mk("Final only"); const st2 = (await stagesOf(cat2))[0].id;
+  for (let i=0;i<2;i++) await as(players[i].acc,"select register_entry($1,$2,'')",[players[i].pl,cat2]);
+  await as(admin,"select generate_stage($1)",[st2]);
+  const f = (await su("select * from matches where stage_id=$1",[st2]))[0];
+  await expectOk("final-only score still works", orgScorer, "select save_score($1,3,1,'')", [f.id]);
+  await expectFail("final-only tie still refused", orgScorer, "select save_score($1,2,2,'')", [f.id], /level/);
+  await expectOk("final-only walkover gives 1-0", orgScorer, "select save_score($1,0,0,'',null,'walkover',2)", [f.id]);
+  r = (await su("select * from matches where id=$1",[f.id]))[0];
+  check("final-only walkover", r.score1===0 && r.score2===1 && r.winner_reg_id===f.p2_reg_id);
+  await expectOk("final-only retirement keeps given games", orgScorer, "select save_score($1,1,2,'',null,'retired',1)", [f.id]);
+  r = (await su("select * from matches where id=$1",[f.id]))[0];
+  check("retired winner can trail on games", r.winner_reg_id===f.p1_reg_id && r.score1===1 && r.score2===2);
+  await expectFail("draws-only organiser cannot score games", orgDraws, "select save_score($1,0,0,'',$2::jsonb)", [a.id, JSON.stringify([[11,5],[11,3]])], /permission/);
+  check("game_ok accepts 11-9 and 14-12", (await su("select game_ok(11,9,11) a, game_ok(14,12,11) b"))[0].a && (await su("select game_ok(14,12,11) b"))[0].b);
+  check("game_ok rejects 14-11 and 10-3 at 11", !(await su("select game_ok(14,11,11) a"))[0].a && !(await su("select game_ok(10,3,11) a"))[0].a);
+  check("game_ok at 21 accepts 21-19", (await su("select game_ok(21,19,21) a"))[0].a);
 }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

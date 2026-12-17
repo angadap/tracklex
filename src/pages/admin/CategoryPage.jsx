@@ -3,7 +3,7 @@ import { useParams, Navigate } from "react-router-dom";
 import { Plus, Shuffle, ChevronUp, ChevronDown, Pencil, Trash2, CalendarPlus } from "lucide-react";
 import {
   useDb, can, categoryLabel, tournamentById, stagesOf, stageMatches, stageSummary, entryCount, STAGE_KINDS, kindLabel,
-  saveStage, deleteStage, moveStage, generateStage, clearStage, saveMatch, deleteMatch, setSchedule, saveScore, clearScore, entryName,
+  BEST_OF_CHOICES, GAME_POINT_CHOICES, scoreFromGames, saveStage, deleteStage, moveStage, generateStage, clearStage, saveMatch, deleteMatch, setSchedule, saveScore, clearScore, entryName,
 } from "../../lib/db.js";
 import { TopBar, Page, Btn, Card, Chip, Empty, Sheet, Field, ErrorText, SectionTitle, inputCls } from "../../components/ui.jsx";
 import { StandingsTable, MatchesByRound } from "../../components/CategoryResults.jsx";
@@ -16,7 +16,7 @@ const toLocal = (iso) => {
 };
 const fromLocal = (v) => (v ? new Date(v).toISOString() : null);
 
-const blankStage = { name: "", kind: "knockout", groups: 1, legs: 1, advance: 0 };
+const blankStage = { name: "", kind: "knockout", groups: 1, legs: 1, advance: 0, bestOf: null, gamePoints: 11 };
 
 export default function CategoryPage() {
   const { cid } = useParams();
@@ -62,10 +62,16 @@ export default function CategoryPage() {
   }
 
   // ---- match sheet
-  const openMatch = (m) => { setMatchForm({ ...m, when: toLocal(m.scheduledAt), s1: m.score1 ?? "", s2: m.score2 ?? "", label: m.roundLabel }); setError(""); };
+  const openMatch = (m) => {
+    const bo = stages.find((x) => x.id === m.stageId)?.bestOf;
+    const rows = Array.from({ length: bo || 0 }, (_, i) => (m.games?.[i] ? [String(m.games[i][0]), String(m.games[i][1])] : ["", ""]));
+    const winner = m.status === "done" ? (m.winnerRegId === m.p1RegId ? 1 : 2) : 0;
+    setMatchForm({ ...m, when: toLocal(m.scheduledAt), s1: m.score1 ?? "", s2: m.score2 ?? "", label: m.roundLabel, rows, result: m.status === "done" ? m.resultType || "played" : "played", winner });
+    setError("");
+  };
   const newMatch = (st) => {
     const last = Math.max(0, ...stageMatches(db, st.id).map((m) => m.round));
-    setMatchForm({ id: null, stageId: st.id, p1RegId: "", p2RegId: "", label: "", round: last || 1, when: "", s1: "", s2: "", note: "", status: "scheduled" });
+    setMatchForm({ id: null, stageId: st.id, p1RegId: "", p2RegId: "", label: "", round: last || 1, when: "", s1: "", s2: "", note: "", status: "scheduled", rows: [], result: "played", winner: 0 });
     setError("");
   };
   const mf = (k) => (e) => setMatchForm({ ...matchForm, [k]: e.target.value });
@@ -82,9 +88,14 @@ export default function CategoryPage() {
     if (!res.ok) return setError(res.error);
     setMatchForm(null);
   }
+  const num = (v) => (String(v).trim() === "" ? null : Number(v));
+  const filledGames = () => (matchForm.rows || []).filter(([a, b]) => String(a).trim() !== "" || String(b).trim() !== "").map(([a, b]) => [num(a), num(b)]);
   async function saveResult(e) {
     e.preventDefault();
-    const res = await saveScore(matchForm.id, { score1: matchForm.s1, score2: matchForm.s2, note: matchForm.note });
+    const res = await saveScore(matchForm.id, {
+      score1: matchForm.s1, score2: matchForm.s2, note: matchForm.note,
+      result: matchForm.result, winner: matchForm.winner || null, games: stageOfMatch?.bestOf ? filledGames() : null,
+    });
     if (!res.ok) return setError(res.error);
     setMatchForm(null);
   }
@@ -108,6 +119,16 @@ export default function CategoryPage() {
   );
   const editing = matchForm?.id ? db.matches.find((m) => m.id === matchForm.id) : null;
   const bothSet = editing?.p1RegId && editing?.p2RegId;
+  const stageOfMatch = editing ? stages.find((x) => x.id === editing.stageId) : null;
+  const bo = stageOfMatch?.bestOf || null;
+  const setRow = (i, k, v) => { setError(""); setMatchForm({ ...matchForm, rows: matchForm.rows.map((r, n) => (n === i ? (k === 0 ? [v, r[1]] : [r[0], v]) : r)) }); };
+  // live check while typing: who is winning and whether every game is legal
+  const live = bo && matchForm?.result === "played" && filledGames_safe();
+  function filledGames_safe() {
+    const g = (matchForm.rows || []).filter(([a, b]) => String(a).trim() !== "" || String(b).trim() !== "").map(([a, b]) => [num(a), num(b)]);
+    if (!g.length) return null;
+    return scoreFromGames(g, { bestOf: bo, gamePoints: stageOfMatch.gamePoints || 11 });
+  }
 
   return (
     <>
@@ -217,6 +238,19 @@ export default function CategoryPage() {
                 <input className={inputCls} inputMode="numeric" value={stageForm.advance} onChange={(e) => setStageForm({ ...stageForm, advance: e.target.value })} />
               </Field>
             )}
+            <Field label="How are scores entered?" hint="Game by game lets the app check the points and pick the winner.">
+              <select className={inputCls} value={stageForm.bestOf || ""} onChange={(e) => setStageForm({ ...stageForm, bestOf: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">Final games won only</option>
+                {BEST_OF_CHOICES.map((n) => <option key={n} value={n}>Best of {n}, each game's points</option>)}
+              </select>
+            </Field>
+            {stageForm.bestOf && (
+              <Field label="Points per game" hint="Won by 2 clear points.">
+                <select className={inputCls} value={stageForm.gamePoints || 11} onChange={(e) => setStageForm({ ...stageForm, gamePoints: Number(e.target.value) })}>
+                  {GAME_POINT_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </Field>
+            )}
             {stageForm.id && <p className="text-[13px] text-soft">The format of a stage cannot change once it has matches. Clear them first.</p>}
             <ErrorText>{error}</ErrorText>
             <Btn type="submit" className="w-full">Save stage</Btn>
@@ -254,15 +288,81 @@ export default function CategoryPage() {
 
             {mayScore && editing && !editing.bye && (
               <form onSubmit={saveResult} className="space-y-4">
-                <p className="text-sm font-bold">Result · games won</p>
+                <p className="text-sm font-bold">Result</p>
                 {!bothSet ? (
                   <p className="text-sm text-soft">Set both players before entering a result.</p>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 gap-3">
-                      <Field label={entryName(db, editing.p1RegId)}><input className={inputCls} inputMode="numeric" value={matchForm.s1} onChange={mf("s1")} required /></Field>
-                      <Field label={entryName(db, editing.p2RegId)}><input className={inputCls} inputMode="numeric" value={matchForm.s2} onChange={mf("s2")} required /></Field>
+                    <div role="radiogroup" aria-label="Result type" className="grid grid-cols-3 gap-1.5 rounded-xl bg-surface-2 p-1">
+                      {[["played", "Played"], ["walkover", "Walkover"], ["retired", "Retired"]].map(([k, label]) => (
+                        <button key={k} type="button" role="radio" aria-checked={matchForm.result === k} onClick={() => setMatchForm({ ...matchForm, result: k, winner: k === "played" ? 0 : matchForm.winner })}
+                          className={`h-10 rounded-lg text-sm font-bold ${matchForm.result === k ? "bg-white text-void" : "text-soft"}`}>{label}</button>
+                      ))}
                     </div>
+                    {matchForm.result === "played" && bo && (
+                      <>
+                        <p className="text-[13px] text-soft">Best of {bo}. Games go to {stageOfMatch.gamePoints || 11}, won by 2 clear points. Leave unused games empty.</p>
+                        <div className="grid grid-cols-[auto_1fr_1fr] items-end gap-x-3 gap-y-2">
+                          <span />
+                          <span className="truncate text-xs font-bold text-soft">{entryName(db, editing.p1RegId)}</span>
+                          <span className="truncate text-xs font-bold text-soft">{entryName(db, editing.p2RegId)}</span>
+                          {matchForm.rows.map((r, i) => (
+                            <div key={i} className="contents">
+                              <span className="pb-3 text-sm font-bold text-soft">G{i + 1}</span>
+                              <input aria-label={`Game ${i + 1}, ${entryName(db, editing.p1RegId)}`} className={inputCls} inputMode="numeric" value={r[0]} onChange={(e) => setRow(i, 0, e.target.value)} />
+                              <input aria-label={`Game ${i + 1}, ${entryName(db, editing.p2RegId)}`} className={inputCls} inputMode="numeric" value={r[1]} onChange={(e) => setRow(i, 1, e.target.value)} />
+                            </div>
+                          ))}
+                        </div>
+                        {live && (
+                          <p className={`rounded-xl px-4 py-2.5 text-sm font-bold ${live.ok ? "bg-surface-2" : "bg-surface-2 text-soft"}`} aria-live="polite">
+                            {live.ok ? `${entryName(db, live.winner === 1 ? editing.p1RegId : editing.p2RegId)} wins ${Math.max(live.s1, live.s2)}–${Math.min(live.s1, live.s2)}` : live.error}
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {matchForm.result === "played" && !bo && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <Field label={`${entryName(db, editing.p1RegId)} · games won`}><input className={inputCls} inputMode="numeric" value={matchForm.s1} onChange={mf("s1")} required /></Field>
+                        <Field label={`${entryName(db, editing.p2RegId)} · games won`}><input className={inputCls} inputMode="numeric" value={matchForm.s2} onChange={mf("s2")} required /></Field>
+                      </div>
+                    )}
+                    {matchForm.result === "retired" && (
+                      <>
+                        {bo ? (
+                          <>
+                            <p className="text-[13px] text-soft">Enter the games played so far. The last one may be unfinished.</p>
+                            <div className="grid grid-cols-[auto_1fr_1fr] items-end gap-x-3 gap-y-2">
+                              {matchForm.rows.map((r, i) => (
+                                <div key={i} className="contents">
+                                  <span className="pb-3 text-sm font-bold text-soft">G{i + 1}</span>
+                                  <input aria-label={`Game ${i + 1}, ${entryName(db, editing.p1RegId)}`} className={inputCls} inputMode="numeric" value={r[0]} onChange={(e) => setRow(i, 0, e.target.value)} />
+                                  <input aria-label={`Game ${i + 1}, ${entryName(db, editing.p2RegId)}`} className={inputCls} inputMode="numeric" value={r[1]} onChange={(e) => setRow(i, 1, e.target.value)} />
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-3">
+                            <Field label={`${entryName(db, editing.p1RegId)} · games won`}><input className={inputCls} inputMode="numeric" value={matchForm.s1} onChange={mf("s1")} required /></Field>
+                            <Field label={`${entryName(db, editing.p2RegId)} · games won`}><input className={inputCls} inputMode="numeric" value={matchForm.s2} onChange={mf("s2")} required /></Field>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {matchForm.result !== "played" && (
+                      <fieldset>
+                        <legend className="mb-2 text-sm font-bold">{matchForm.result === "walkover" ? "Who gets the win? (the other did not play)" : "Who wins? (the other player retired)"}</legend>
+                        <div className="grid grid-cols-2 gap-2">
+                          {[[1, editing.p1RegId], [2, editing.p2RegId]].map(([w, id]) => (
+                            <label key={w} className={`flex items-center gap-2 rounded-xl px-3.5 py-3 text-sm font-bold ${matchForm.winner === w ? "bg-white text-void" : "bg-surface-2"}`}>
+                              <input type="radio" name="winner" className="accent-black" checked={matchForm.winner === w} onChange={() => setMatchForm({ ...matchForm, winner: w })} />
+                              <span className="truncate">{entryName(db, id)}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                    )}
                     <Field label="Note"><input className={inputCls} value={matchForm.note} onChange={mf("note")} placeholder="Optional" /></Field>
                     {!mayDraw && <ErrorText>{error}</ErrorText>}
                     <Btn type="submit" className="w-full">Save result</Btn>

@@ -102,11 +102,47 @@ export const STAGE_KINDS = [
 export const kindLabel = (k) => STAGE_KINDS.find((x) => x.key === k)?.label || k;
 export const groupName = (n) => (n ? `Group ${String.fromCharCode(64 + n)}` : "");
 export function stageSummary(st) {
-  if (st.kind === "knockout") return "Knockout";
-  if (st.kind === "custom") return `Custom${st.advance ? ` · top ${st.advance} advance` : ""}`;
+  const play = st.bestOf ? ` · best of ${st.bestOf}, games to ${st.gamePoints || 11}` : "";
+  if (st.kind === "knockout") return `Knockout${play}`;
+  if (st.kind === "custom") return `Custom${st.advance ? ` · top ${st.advance} advance` : ""}${play}`;
   const g = st.groups > 1 ? `${st.groups} groups · ` : "";
-  return `Round robin · ${g}${st.legs === 2 ? "play twice · " : ""}${st.advance ? `top ${st.advance} advance` : "no one advances"}`;
+  return `Round robin · ${g}${st.legs === 2 ? "play twice · " : ""}${st.advance ? `top ${st.advance} advance` : "no one advances"}${play}`;
 }
+
+// ---------- game-by-game scoring (table tennis rules) ----------
+export const BEST_OF_CHOICES = [1, 3, 5, 7];
+export const GAME_POINT_CHOICES = [11, 15, 21];
+export const gamesToWin = (bestOf) => (bestOf ? Math.ceil(bestOf / 2) : 1);
+
+// One game: first to `target`, won by 2 clear points; past the target the lead is exactly 2 (11-9, 12-10, 13-11 ...).
+export function gameOk(a, b, target = 11) {
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a === b) return false;
+  const hi = Math.max(a, b);
+  const lead = hi - Math.min(a, b);
+  return hi >= target && lead >= 2 && (hi === target || lead === 2);
+}
+
+// Checks the points of every game of a played match and works out games won. Mirrors the database function save_score.
+// Returns { ok, s1, s2, winner (1|2), error }.
+export function scoreFromGames(games, { bestOf, gamePoints = 11 }) {
+  if (!Array.isArray(games) || games.length === 0) return { ok: false, error: "Enter the points of each game." };
+  if (games.length > bestOf) return { ok: false, error: `This is a best of ${bestOf} match. Enter at most ${bestOf} games.` };
+  const need = gamesToWin(bestOf);
+  let a = 0, b = 0;
+  for (let i = 0; i < games.length; i++) {
+    const [x, y] = games[i];
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0) return { ok: false, error: `Game ${i + 1}: enter whole-number points for both players.` };
+    if (!gameOk(x, y, gamePoints)) return { ok: false, error: `Game ${i + 1}: a game goes to ${gamePoints} points and must be won by 2 clear points.` };
+    if (a >= need || b >= need) return { ok: false, error: `The match was already decided before game ${i + 1}.` };
+    if (x > y) a++; else b++;
+  }
+  if (a < need && b < need) return { ok: false, error: `Nobody has won ${need} games yet. Enter the remaining games.` };
+  return { ok: true, s1: a, s2: b, winner: a > b ? 1 : 2 };
+}
+
+// Short text for a finished match's result type.
+export const resultNote = (m) => (m.resultType === "walkover" ? "Walkover" : m.resultType === "retired" ? "Retired" : "");
+export const gamesText = (m) => (Array.isArray(m.games) && m.games.length ? m.games.map(([a, b]) => `${a}–${b}`).join(", ") : "");
 
 export const stageMatches = (s, stageId) => s.matches.filter((m) => m.stageId === stageId);
 export const stageHasMatches = (s, stageId) => s.matches.some((m) => m.stageId === stageId);

@@ -81,12 +81,12 @@ const mapTournament = (r) => ({
   regOpen: r.reg_open, createdAt: r.created_at,
 });
 const mapCategory = (r) => ({ id: r.id, tournamentId: r.tournament_id, sport: r.sport, name: r.name, gender: r.gender, format: r.format, minAge: r.min_age, maxAge: r.max_age, fee: r.fee });
-const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance });
+const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11 });
 const mapMatch = (r) => ({
   id: r.id, categoryId: r.category_id, stageId: r.stage_id, groupNo: r.group_no, scheduledAt: r.scheduled_at,
   round: r.round, roundLabel: r.round_label, seq: r.seq,
   p1RegId: r.p1_reg_id, p2RegId: r.p2_reg_id, score1: r.score1, score2: r.score2,
-  winnerRegId: r.winner_reg_id, status: r.status, bye: r.bye, note: r.note,
+  winnerRegId: r.winner_reg_id, status: r.status, bye: r.bye, note: r.note, games: r.games ?? null, resultType: r.result_type || "played",
 });
 const mapPlayer = (r) => ({ id: r.id, accountId: r.account_id, name: r.name, dob: r.dob, gender: r.gender, society: r.society, relation: r.relation, tshirt: r.tshirt || "", photo: r.photo || "" });
 const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, partnerName: r.partner_name, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at });
@@ -321,10 +321,11 @@ export const deleteCategory = (id) => rpc("delete_category", { p_id: id });
 export const addStarterCategories = (tournamentId) => rpc("add_starter_categories", { p_tournament: tournamentId });
 
 // ---------- stages: the structure of rounds ----------
-export async function saveStage({ id, categoryId, name, kind, groups, legs, advance }) {
+export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints }) {
   return withId(await rpc("save_stage", {
     p_id: id || null, p_category: categoryId, p_name: name || "", p_kind: kind,
     p_groups: Number(groups ?? 1), p_legs: Number(legs ?? 1), p_advance: Number(advance ?? 0),
+    p_best_of: bestOf ? Number(bestOf) : null, p_game_points: Number(gamePoints || 11),
   }));
 }
 export const deleteStage = (id) => rpc("delete_stage", { p_id: id });
@@ -342,9 +343,13 @@ export async function saveMatch({ id, stageId, p1RegId, p2RegId, label, round, s
 export const deleteMatch = (id) => rpc("delete_match", { p_id: id });
 export const setSchedule = (matchId, when) => rpc("set_schedule", { p_match_id: matchId, p_when: when || null });
 export const clearScore = (matchId) => rpc("clear_score", { p_match_id: matchId });
-export async function saveScore(matchId, { score1, score2, note }) {
-  const a = Number(score1);
-  const b = Number(score2);
-  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return fail("Enter games won as whole numbers.");
-  return rpc("save_score", { p_match_id: matchId, p_score1: a, p_score2: b, p_note: note || "" });
+export async function saveScore(matchId, { score1, score2, note, games, result, winner }) {
+  const type = result || "played";
+  const a = Number(score1 ?? 0);
+  const b = Number(score2 ?? 0);
+  if (!games && type !== "walkover" && (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0)) return fail("Enter games won as whole numbers.");
+  return rpc("save_score", {
+    p_match_id: matchId, p_score1: Number.isInteger(a) ? a : 0, p_score2: Number.isInteger(b) ? b : 0, p_note: note || "",
+    p_games: games && games.length ? games : null, p_result: type, p_winner: winner || null,
+  });
 }
