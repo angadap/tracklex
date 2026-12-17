@@ -1,13 +1,17 @@
 import { NavLink } from "react-router-dom";
-import { Home, User, ClipboardPen, ShieldCheck } from "lucide-react";
-import { useDb, isAdmin, isStaff, isStaffAccount } from "../lib/db.js";
+import { Home, User, ClipboardPen, ShieldCheck, LogIn } from "lucide-react";
+import { useDb, me, isAdmin, isStaff, isStaffAccount } from "../lib/db.js";
 
 // Floating pill: only the active tab shows its label.
 export default function BottomNav() {
   const db = useDb();
   const staff = isStaff(db);
   const staffLabel = isAdmin(db) ? "Admin" : "Organiser";
-  const tabs = [
+  // Signed out (guest): just Home and Sign in. Everything else needs an account.
+  const tabs = !me(db) ? [
+    { to: "/", label: "Home", Icon: Home, end: true },
+    { to: "/login", label: "Sign in", Icon: LogIn },
+  ] : [
     { to: "/", label: "Home", Icon: Home, end: true },
     ...(isStaffAccount(db) ? [] : [{ to: "/sport/table-tennis/register", label: "Register", Icon: ClipboardPen }]),
     ...(staff ? [{ to: "/admin", label: staffLabel, Icon: ShieldCheck }] : []),

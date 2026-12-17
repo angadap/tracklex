@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Pencil, Plus, ShieldCheck, LogOut } from "lucide-react";
 import { useDb, me, isAdmin, isStaff, isStaffAccount, grantOf, presetName, sportName, myPlayers, ageOn, ageFor, savePlayer, removePlayer, withdraw, signOut, categoryLabel, formatMoney } from "../lib/db.js";
 import { Avatar, PhotoPicker, TSHIRT_SIZES } from "../components/PlayerPhoto.jsx";
@@ -9,7 +9,9 @@ const blank = { name: "", dob: "", gender: "", society: "", relation: "self", ts
 
 export default function Profile() {
   const db = useDb();
+  const nav = useNavigate();
   const account = me(db);
+  const leave = async () => { await signOut(); nav("/", { replace: true }); }; // sign out ends on the welcome screen
   const [form, setForm] = useState(null); // null = closed
   const [error, setError] = useState("");
 
@@ -53,7 +55,7 @@ export default function Profile() {
             <ShieldCheck size={18} aria-hidden="true" /> {admin ? "Open admin console" : "Open tournament console"}
           </Btn>
           <Btn to="/admin/password" variant="soft" className="mt-3 w-full">Change password</Btn>
-          <Btn variant="ghost" className="mt-8 w-full" onClick={signOut}>
+          <Btn variant="ghost" className="mt-8 w-full" onClick={leave}>
             <LogOut size={18} aria-hidden="true" /> Sign out
           </Btn>
         </Page>
@@ -179,7 +181,7 @@ export default function Profile() {
           </ul>
         )}
 
-        <Btn variant="ghost" className="mt-8 w-full" onClick={signOut}>
+        <Btn variant="ghost" className="mt-8 w-full" onClick={leave}>
           <LogOut size={18} aria-hidden="true" /> Sign out
         </Btn>
       </Page>

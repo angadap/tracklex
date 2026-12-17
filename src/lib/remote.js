@@ -16,17 +16,20 @@ const sb =
       })
     : null;
 
+// Guest browsing lasts one visit only (sessionStorage), so opening the app again always starts on the welcome screen.
+// Older versions remembered the choice forever in localStorage; that stale flag is cleared here.
 const GUEST_KEY = "tracklex.guest";
 const readGuest = () => {
   try {
-    return localStorage.getItem(GUEST_KEY) === "1";
+    localStorage.removeItem(GUEST_KEY);
+    return sessionStorage.getItem(GUEST_KEY) === "1";
   } catch {
     return false;
   }
 };
 const writeGuest = (v) => {
   try {
-    v ? localStorage.setItem(GUEST_KEY, "1") : localStorage.removeItem(GUEST_KEY);
+    v ? sessionStorage.setItem(GUEST_KEY, "1") : sessionStorage.removeItem(GUEST_KEY);
   } catch {
     /* storage blocked */
   }

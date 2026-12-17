@@ -23,14 +23,24 @@ export default function Home() {
     <div className="mx-auto max-w-md">
       <div className="flex items-center justify-between px-6 pt-7">
         <Logo size="sm" />
-        <Link to="/profile" aria-label="My profile" className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 text-soft">
-          <User size={17} aria-hidden="true" />
-        </Link>
+        {account ? (
+          <Link to="/profile" aria-label="My profile" className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 text-soft">
+            <User size={17} aria-hidden="true" />
+          </Link>
+        ) : (
+          <Link to="/login" className="inline-flex h-9 items-center rounded-full bg-white px-4 text-sm font-bold text-void">Sign in</Link>
+        )}
       </div>
 
       <header className="px-6 pt-8">
-        {first && <p className="text-sm font-bold text-muted">Hi, {first}</p>}
-        <h1 className="font-display text-[56px] font-extrabold italic uppercase leading-[0.92]">Pick your game</h1>
+        {first ? (
+          <p className="text-sm font-bold text-muted">Hi, {first}</p>
+        ) : (
+          <p className="text-sm text-soft">
+            Browsing as a guest. <Link to="/signup" className="font-bold text-white underline">Register</Link> to enter events.
+          </p>
+        )}
+        <h1 className="mt-2 font-display text-[56px] font-extrabold italic uppercase leading-[0.92]">Pick your game</h1>
       </header>
 
       <section aria-label="Sports" className="mt-5 grid grid-cols-2 gap-3 px-4">

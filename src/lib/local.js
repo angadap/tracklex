@@ -64,14 +64,23 @@ const upgrade = (s) => {
 };
 const finalize = (s) => ({ ...upgrade(s), entries: deriveEntries(s) });
 
+// Guest browsing lasts one visit (sessionStorage), never saved with the data, so reopening the app starts on the welcome screen.
+const GUEST_KEY = "tracklex.guest";
+const guestNow = () => {
+  try { return sessionStorage.getItem(GUEST_KEY) === "1"; } catch { return false; }
+};
+const rememberGuest = (v) => {
+  try { v ? sessionStorage.setItem(GUEST_KEY, "1") : sessionStorage.removeItem(GUEST_KEY); } catch { /* storage blocked */ }
+};
+
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return finalize({ ...initial(), ...JSON.parse(raw), error: "" });
+    if (raw) return finalize({ ...initial(), ...JSON.parse(raw), error: "", guest: guestNow() });
   } catch {
     /* storage blocked or corrupt: start fresh */
   }
-  return finalize(initial());
+  return finalize({ ...initial(), guest: guestNow() });
 }
 
 let state = load();
@@ -79,8 +88,9 @@ const listeners = new Set();
 
 function commit(next) {
   state = finalize(next);
+  rememberGuest(!!state.guest && !state.session);
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(KEY, JSON.stringify({ ...state, guest: false }));
   } catch {
     /* storage blocked: keep working in memory */
   }
