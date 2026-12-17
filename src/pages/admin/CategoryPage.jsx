@@ -7,6 +7,7 @@ import {
 } from "../../lib/db.js";
 import { TopBar, Page, Btn, Card, Chip, Empty, Sheet, Field, ErrorText, SectionTitle, inputCls } from "../../components/ui.jsx";
 import { StandingsTable, MatchesByRound } from "../../components/CategoryResults.jsx";
+import ManualDraw from "../../components/ManualDraw.jsx";
 
 const toLocal = (iso) => {
   if (!iso) return "";
@@ -25,6 +26,8 @@ export default function CategoryPage() {
   const [stageForm, setStageForm] = useState(null);
   const [matchForm, setMatchForm] = useState(null);
   const [teamForm, setTeamForm] = useState(null);
+  const [handStage, setHandStage] = useState(null);
+  const [handError, setHandError] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   if (!cat) return <Navigate to="/admin/tournaments" replace />;
@@ -62,6 +65,32 @@ export default function CategoryPage() {
     const later = stages.filter((x) => x.seq > st.seq && stageMatches(db, x.id).length);
     const extra = later.length ? ` The matches of ${later.map((x) => `"${x.name}"`).join(", ")} will be cleared too.` : "";
     if (confirm(`Clear all matches and results in "${st.name}"?${extra}`)) await run(clearStage(st.id));
+  }
+
+  // ---- quick setup: pick a format, matches are made straight away
+  async function quick(kind) {
+    setNote("");
+    const mk = async (f) => { const r = await saveStage({ categoryId: cat.id, groups: 1, legs: 1, advance: 0, bestOf: null, gamePoints: 11, tieFormat: isTeam ? "bo3" : null, rounds: 3, thirdPlace: false, ...f }); if (!r.ok) setNote(r.error); return r; };
+    let first;
+    if (kind === "knockout") first = await mk({ name: "Knockout", kind: "knockout" });
+    else if (kind === "rr") first = await mk({ name: "Round robin", kind: "round_robin" });
+    else if (kind === "groups") {
+      first = await mk({ name: "Group stage", kind: "round_robin", groups: n >= 8 ? 4 : 2, advance: 2 });
+      if (first.ok) await mk({ name: "Knockout", kind: "knockout" });
+    } else if (kind === "hand") {
+      first = await mk({ name: "Knockout", kind: "knockout" });
+      if (first.ok) { setHandStage({ id: first.id }); setHandError(""); }
+      return;
+    }
+    if (first?.ok) await run(generateStage(first.id));
+  }
+  async function saveHand(pairs) {
+    setHandError("");
+    for (const [a, b] of pairs) {
+      const res = await saveMatch({ stageId: handStage.id, p1RegId: a || b, p2RegId: a && b ? b : "", label: "", round: 1, scheduledAt: null });
+      if (!res.ok) return setHandError(res.error);
+    }
+    setHandStage(null);
   }
 
   // ---- match sheet
@@ -198,8 +227,8 @@ export default function CategoryPage() {
                 return (
                   <li key={x.id} className="flex items-center gap-3 rounded-xl bg-surface px-4 py-2">
                     <span className="min-w-0 flex-1 truncate text-sm font-semibold">{x.name}</span>
-                    <input aria-label={`Seed for ${x.name}`} className={`${inputCls} !h-10 w-20 text-center`} inputMode="numeric" placeholder="None" defaultValue={r?.seed ?? ""}
-                      onBlur={async (e) => { if (String(e.target.value) !== String(r?.seed ?? "")) { const res = await run(setSeed(x.id, e.target.value)); if (!res.ok) e.target.value = r?.seed ?? ""; } }} />
+                    <div className="w-20 shrink-0"><input aria-label={`Seed for ${x.name}`} className={`${inputCls} !h-10 text-center`} inputMode="numeric" placeholder="None" defaultValue={r?.seed ?? ""}
+                      onBlur={async (e) => { if (String(e.target.value) !== String(r?.seed ?? "")) { const res = await run(setSeed(x.id, e.target.value)); if (!res.ok) e.target.value = r?.seed ?? ""; } }} /></div>
                   </li>
                 );
               })}
@@ -211,7 +240,24 @@ export default function CategoryPage() {
           A category runs through its stages in order. For example, a round robin in groups where the top 2 advance, then a knockout.
         </p>
         {note && <div className="mb-3"><ErrorText>{note}</ErrorText></div>}
-        {stages.length === 0 && <Empty title="No stages yet">Add a stage to decide how this category is played.</Empty>}
+        {stages.length === 0 && (
+          <div className="mb-4 rounded-2xl border border-dashed border-hair p-4">
+            <p className="font-bold">How should this category be played?</p>
+            {n < 2 ? <p className="mt-1 text-sm text-soft">At least 2 entries are needed. Entries appear here when players register{isTeam ? ", or add teams above" : ""}.</p> : (
+              <>
+                <p className="mt-1 text-sm text-soft">Pick one. Matches are made straight away, and you can still change things after.</p>
+                {mayEdit && mayDraw && (
+                  <div className="mt-3 grid gap-2">
+                    <Btn className="w-full" onClick={() => quick("knockout")}><Shuffle size={16} aria-hidden="true" /> Knockout, random draw</Btn>
+                    <Btn variant="soft" className="w-full" onClick={() => quick("hand")}><Pencil size={16} aria-hidden="true" /> Knockout, I pick who plays whom</Btn>
+                    <Btn variant="soft" className="w-full" onClick={() => quick("rr")}>Everyone plays everyone (round robin)</Btn>
+                    {n >= 4 && <Btn variant="soft" className="w-full" onClick={() => quick("groups")}>Groups, then knockout</Btn>}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         <ol className="space-y-5">
           {stages.map((st, i) => {
@@ -245,6 +291,11 @@ export default function CategoryPage() {
                       {st.kind !== "custom" && !(st.kind === "round_robin" && ms.length) && (   /* knockout, Swiss and double elimination make one round at a time */
                         <Btn className="h-11 flex-1 px-4 text-sm" onClick={() => run(generateStage(st.id))}>
                           <Shuffle size={16} aria-hidden="true" /> {ms.length ? "Make next round" : "Make matches"}
+                        </Btn>
+                      )}
+                      {ms.length === 0 && n >= 2 && st.kind !== "round_robin" && (
+                        <Btn variant="soft" className="h-11 flex-1 px-4 text-sm" onClick={() => { setHandStage({ id: st.id }); setHandError(""); }}>
+                          <Pencil size={16} aria-hidden="true" /> Pick players by hand
                         </Btn>
                       )}
                       <Btn variant="soft" className="h-11 flex-1 px-4 text-sm" onClick={() => newMatch(st)}>
@@ -281,6 +332,10 @@ export default function CategoryPage() {
           </Btn>
         )}
       </Page>
+
+      <Sheet open={!!handStage} onClose={() => setHandStage(null)} title="Pick players by hand">
+        {handStage && <ManualDraw entries={entries} onSave={saveHand} error={handError} />}
+      </Sheet>
 
       {/* ---- team sheet ---- */}
       <Sheet open={!!teamForm} onClose={() => setTeamForm(null)} title={teamForm?.id ? "Edit team" : "Add team"}>
