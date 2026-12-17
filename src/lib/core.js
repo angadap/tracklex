@@ -88,7 +88,7 @@ export const sportCategories = (s, sport) =>
   tournamentsOf(s, sport).flatMap((t) => categoriesIn(s, t.id));
 // "Under 18 · Men singles" plus the tournament name when the sport has more than one tournament.
 export const categoryFullLabel = (s, c) => {
-  const label = `${c.name} · ${c.gender === "M" ? "Men" : c.gender === "F" ? "Women" : "Mixed"} ${c.format}`;
+  const label = c.format === "team" ? `${c.name} · Teams` : `${c.name} · ${c.gender === "M" ? "Men" : c.gender === "F" ? "Women" : "Mixed"} ${c.format}`;
   return tournamentsOf(s, c.sport).length > 1 ? `${label} · ${tournamentById(s, c.tournamentId)?.name || ""}` : label;
 };
 export const ageFor = (s, dob) => ageOn(dob);   // age today
@@ -102,7 +102,8 @@ export const STAGE_KINDS = [
 export const kindLabel = (k) => STAGE_KINDS.find((x) => x.key === k)?.label || k;
 export const groupName = (n) => (n ? `Group ${String.fromCharCode(64 + n)}` : "");
 export function stageSummary(st) {
-  const play = st.bestOf ? ` · best of ${st.bestOf}, games to ${st.gamePoints || 11}` : "";
+  const tie = TIE_FORMATS.find((f) => f.key === st.tieFormat);
+  const play = (tie ? ` · ${tie.label.toLowerCase()}` : "") + (st.bestOf ? ` · best of ${st.bestOf}, games to ${st.gamePoints || 11}` : "");
   if (st.kind === "knockout") return `Knockout${play}`;
   if (st.kind === "custom") return `Custom${st.advance ? ` · top ${st.advance} advance` : ""}${play}`;
   const g = st.groups > 1 ? `${st.groups} groups · ` : "";
@@ -201,7 +202,7 @@ export function champion(s, categoryId) {
 };
 
 export const categoryLabel = (c) =>
-  `${c.name} · ${c.gender === "M" ? "Men" : c.gender === "F" ? "Women" : "Mixed"} ${c.format}`;
+  c.format === "team" ? `${c.name} · Teams` : `${c.name} · ${c.gender === "M" ? "Men" : c.gender === "F" ? "Women" : "Mixed"} ${c.format}`;
 
 // `entries` is the public list of who is playing in each category: { id (entry id), categoryId, name }.
 // It carries no date of birth, mobile number or payment status, so everyone (even guests) can see brackets.
@@ -219,6 +220,10 @@ export const entryCount = (s, categoryId) => s.entries.filter((e) => e.categoryI
 
 export function deriveEntries(s) {
   return s.registrations.flatMap((r) => {
+    if (r.teamId) {
+      const t = (s.teams || []).find((x) => x.id === r.teamId);
+      return t ? [{ id: r.id, categoryId: r.categoryId, name: t.name }] : [];
+    }
     const p = s.players.find((x) => x.id === r.playerId);
     if (!p) return [];
     return [{ id: r.id, categoryId: r.categoryId, name: r.partnerName ? `${p.name} & ${r.partnerName}` : p.name }];
@@ -291,3 +296,17 @@ export function drawOrder(s, categoryId, kind, shuffle) {
   });
   return separateSocieties(s, res, locked);
 }
+
+
+// ---------- team matches ----------
+// A team match (tie) is a set of rubbers; the first team to win most rubbers wins the tie.
+export const TIE_FORMATS = [
+  { key: "bo3", label: "Best of 3 rubbers", note: "2 singles + 1 doubles", rubbers: ["singles", "singles", "doubles"] },
+  { key: "bo5", label: "Best of 5 rubbers", note: "4 singles + 1 doubles (doubles is the 3rd)", rubbers: ["singles", "singles", "doubles", "singles", "singles"] },
+  { key: "bo3s", label: "Best of 3, singles only", note: "3 singles", rubbers: ["singles", "singles", "singles"] },
+  { key: "bo5s", label: "Best of 5, singles only", note: "5 singles", rubbers: ["singles", "singles", "singles", "singles", "singles"] },
+];
+export const tieRubbers = (key) => TIE_FORMATS.find((f) => f.key === key)?.rubbers || [];
+export const tieNeed = (key) => Math.ceil(tieRubbers(key).length / 2);
+export const rubbersOf = (s, matchId) => (s.rubbers || []).filter((r) => r.matchId === matchId).sort((a, b) => a.seq - b.seq);
+export const teamMembersOf = (s, teamId) => (s.teamMembers || []).filter((x) => x.teamId === teamId).map((x) => x.name);

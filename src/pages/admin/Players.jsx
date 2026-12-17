@@ -18,7 +18,10 @@ export default function Players() {
   const rows = db.registrations
     .filter((r) => cats.some((c) => c.id === r.categoryId))
     .filter((r) => catId === "all" || r.categoryId === catId)
-    .map((r) => ({ r, p: db.players.find((p) => p.id === r.playerId), c: cats.find((c) => c.id === r.categoryId) }))
+    .map((r) => {
+      const team = r.teamId ? db.teams.find((t) => t.id === r.teamId) : null;
+      return { r, p: team ? { id: team.id, name: team.name, society: team.society || "Team", mobile: "" } : db.players.find((p) => p.id === r.playerId), c: cats.find((c) => c.id === r.categoryId) };
+    })
     .filter(({ p }) => p && (p.name + " " + p.society).toLowerCase().includes(q.toLowerCase()));
 
   const people = db.accounts
@@ -65,7 +68,7 @@ export default function Players() {
                         <Avatar name={p.name} photo={p.photo} size={44} />
                         <div className="min-w-0 flex-1">
                           <p className="truncate font-bold">{p.name}{r.partnerName ? ` & ${r.partnerName}` : ""}</p>
-                          <p className="mt-0.5 text-[13px] text-soft">{categoryFullLabel(db, c)} · age {ageFor(db, p.dob)}{p.society ? ` · ${p.society}` : ""}{p.tshirt ? ` · T-shirt ${p.tshirt}` : ""}</p>
+                          <p className="mt-0.5 text-[13px] text-soft">{categoryFullLabel(db, c)}{p.dob ? ` · age ${ageFor(db, p.dob)}` : ""}{p.society ? ` · ${p.society}` : ""}{p.tshirt ? ` · T-shirt ${p.tshirt}` : ""}</p>
                         </div>
                         <Chip tone={r.paid ? "good" : "warn"}>{r.paid ? "Paid" : "Unpaid"}</Chip>
                       </div>

@@ -36,7 +36,7 @@ const writeGuest = (v) => {
 };
 
 const empty = () => ({
-  accounts: [], players: [], tournaments: [], categories: [], stages: [], registrations: [], matches: [], entries: [],
+  accounts: [], players: [], tournaments: [], categories: [], stages: [], registrations: [], matches: [], entries: [], teams: [], teamMembers: [], rubbers: [],
   session: null, guest: false, error: "",
 });
 
@@ -81,7 +81,7 @@ const mapTournament = (r) => ({
   regOpen: r.reg_open, createdAt: r.created_at,
 });
 const mapCategory = (r) => ({ id: r.id, tournamentId: r.tournament_id, sport: r.sport, name: r.name, gender: r.gender, format: r.format, minAge: r.min_age, maxAge: r.max_age, fee: r.fee });
-const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11, published: !!r.published });
+const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11, tieFormat: r.tie_format ?? null, published: !!r.published });
 const mapMatch = (r) => ({
   id: r.id, categoryId: r.category_id, stageId: r.stage_id, groupNo: r.group_no, scheduledAt: r.scheduled_at,
   round: r.round, roundLabel: r.round_label, seq: r.seq,
@@ -89,7 +89,7 @@ const mapMatch = (r) => ({
   winnerRegId: r.winner_reg_id, status: r.status, bye: r.bye, note: r.note, games: r.games ?? null, resultType: r.result_type || "played",
 });
 const mapPlayer = (r) => ({ id: r.id, accountId: r.account_id, name: r.name, dob: r.dob, gender: r.gender, society: r.society, relation: r.relation, tshirt: r.tshirt || "", photo: r.photo || "" });
-const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, partnerName: r.partner_name, seed: r.seed ?? null, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at });
+const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, teamId: r.team_id ?? null, partnerName: r.partner_name, seed: r.seed ?? null, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at });
 const mapAccount = (r) => ({ id: r.id, name: r.name, mobile: r.mobile, username: r.username, sport: r.sport, role: r.role, perms: r.perms || [] });
 
 // Everything the current visitor is allowed to see, as one state patch.
@@ -100,6 +100,9 @@ async function loadAll(uid) {
     fetchAll(() => sb.from("stages").select("*").order("seq").order("id")),
     fetchAll(() => sb.from("matches").select("*").order("round").order("seq").order("id")),
     fetchAll(() => sb.rpc("list_entries").order("id")),
+    fetchAll(() => sb.from("teams").select("*").order("created_at").order("id")),
+    fetchAll(() => sb.from("team_members").select("*").order("id")),
+    fetchAll(() => sb.from("rubbers").select("*").order("match_id").order("seq")),
   ];
   if (uid) {
     jobs.push(
@@ -108,12 +111,15 @@ async function loadAll(uid) {
       fetchAll(() => sb.from("registrations").select("*").order("created_at").order("id"))
     );
   }
-  const [tournaments, categories, stages, matches, entries, profiles = [], players = [], regs = []] = await Promise.all(jobs);
+  const [tournaments, categories, stages, matches, entries, teams, teamMembers, rubbers, profiles = [], players = [], regs = []] = await Promise.all(jobs);
   return {
     tournaments: tournaments.map(mapTournament),
     categories: categories.map(mapCategory),
     stages: stages.map(mapStage),
     matches: matches.map(mapMatch),
+    teams: teams.map((t) => ({ id: t.id, categoryId: t.category_id, name: t.name, society: t.society, createdAt: t.created_at })),
+    teamMembers: teamMembers.map((x) => ({ id: x.id, teamId: x.team_id, name: x.name })),
+    rubbers: rubbers.map((r) => ({ id: r.id, matchId: r.match_id, seq: r.seq, kind: r.kind, p1Name: r.p1_name, p2Name: r.p2_name, score1: r.score1, score2: r.score2, winner: r.winner })),
     entries: entries.map((e) => ({ id: e.id, categoryId: e.category_id, name: e.name })),
     accounts: profiles.map(mapAccount),
     players: players.map(mapPlayer),
@@ -321,15 +327,26 @@ export const deleteCategory = (id) => rpc("delete_category", { p_id: id });
 export const addStarterCategories = (tournamentId) => rpc("add_starter_categories", { p_tournament: tournamentId });
 
 // ---------- stages: the structure of rounds ----------
-export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints }) {
+export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints, tieFormat }) {
   return withId(await rpc("save_stage", {
     p_id: id || null, p_category: categoryId, p_name: name || "", p_kind: kind,
     p_groups: Number(groups ?? 1), p_legs: Number(legs ?? 1), p_advance: Number(advance ?? 0),
-    p_best_of: bestOf ? Number(bestOf) : null, p_game_points: Number(gamePoints || 11),
+    p_best_of: bestOf ? Number(bestOf) : null, p_game_points: Number(gamePoints || 11), p_tie_format: tieFormat || null,
   }));
 }
 export const publishStage = (stageId, published) => rpc("publish_stage", { p_stage: stageId, p_published: !!published });
 export const setSeed = (regId, seed) => rpc("set_seed", { p_reg: regId, p_seed: seed === "" || seed == null ? null : Number(seed) });
+export async function saveTeam({ id, categoryId, name, society, members }) {
+  const list = Array.isArray(members) ? members : String(members || "").split("\n");
+  return withId(await rpc("save_team", { p_id: id || null, p_category: categoryId, p_name: name || "", p_society: society || "", p_members: list.map((x) => x.trim()).filter(Boolean) }));
+}
+export const deleteTeam = (id) => rpc("delete_team", { p_id: id });
+export async function saveRubber(matchId, { seq, p1, p2, score1, score2 }) {
+  const a = Number(score1);
+  const b = Number(score2);
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return fail("Enter games won as whole numbers.");
+  return rpc("save_rubber", { p_match_id: matchId, p_seq: Number(seq), p_p1: p1 || "", p_p2: p2 || "", p_score1: a, p_score2: b });
+}
 export const deleteStage = (id) => rpc("delete_stage", { p_id: id });
 export const moveStage = (id, dir) => rpc("move_stage", { p_id: id, p_dir: dir });
 

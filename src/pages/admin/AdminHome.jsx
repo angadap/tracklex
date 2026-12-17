@@ -13,7 +13,7 @@ export default function AdminHome() {
   const regs = db.registrations.filter((r) => cats.some((c) => c.id === r.categoryId));
   const collected = regs.filter((r) => r.paid).reduce((s, r) => s + feeOf(r), 0);
   const pending = regs.filter((r) => !r.paid).reduce((s, r) => s + feeOf(r), 0);
-  const players = new Set(regs.map((r) => r.playerId)).size;
+  const players = new Set(regs.map((r) => r.playerId).filter(Boolean)).size;
   const played = db.matches.filter((m) => m.status === "done" && !m.bye).length;
 
   const ok = (perm) => can(db, "table-tennis", perm);

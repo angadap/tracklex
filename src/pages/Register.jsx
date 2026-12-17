@@ -63,7 +63,7 @@ export default function Register() {
   const tournaments = tournamentsOf(db, "table-tennis");
   const tour = tournaments.find((t) => t.id === params.get("t")) || activeTournament(db, "table-tennis");
   const all = tour ? categoriesIn(db, tour.id) : [];
-  const eligible = player && tour ? all.filter((c) => isEligible(player, c)) : [];
+  const eligible = player && tour ? all.filter((c) => c.format !== "team" && isEligible(player, c)) : [];
   const entered = new Set(db.registrations.filter((r) => r.playerId === playerId).map((r) => r.categoryId));
   const locked = (c) => db.matches.some((m) => m.categoryId === c.id);
   const total = Object.keys(picked).reduce((s, id) => s + (all.find((c) => c.id === id)?.fee || 0), 0);

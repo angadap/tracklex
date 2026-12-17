@@ -1,4 +1,4 @@
-import { entryName, dateTimeText, resultNote, gamesText } from "../lib/db.js";
+import { entryName, dateTimeText, resultNote, gamesText, rubbersOf } from "../lib/db.js";
 
 function Side({ name, score, win, dim }) {
   return (
@@ -27,6 +27,13 @@ export default function MatchRow({ m, db, onClick, mine }) {
         {done && m.scheduledAt ? ` · ${dateTimeText(m.scheduledAt)}` : ""}{m.note ? ` · ${m.note}` : ""}
         {mine ? " · Your match" : ""}
       </p>
+      {rubbersOf(db, m.id).length > 0 && (
+        <ul className="mt-1.5 space-y-0.5 text-[12px] text-soft">
+          {rubbersOf(db, m.id).map((r) => (
+            <li key={r.id} className="flex justify-between gap-2"><span className="min-w-0 truncate">{r.p1Name || "?"} v {r.p2Name || "?"}{r.kind === "doubles" ? " (doubles)" : ""}</span><span className="font-bold tabular-nums">{r.score1}–{r.score2}</span></li>
+          ))}
+        </ul>
+      )}
       {done && gamesText(m) && <p className="mt-1 text-[13px] font-semibold tabular-nums text-soft">{gamesText(m)}</p>}
     </Tag>
   );

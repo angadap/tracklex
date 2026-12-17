@@ -114,7 +114,7 @@ export default function TournamentPage() {
               </Field>
               <Field label="Format">
                 <select className={inputCls} value={form.format} onChange={change("format")}>
-                  <option value="singles">Singles</option><option value="doubles">Doubles</option>
+                  <option value="singles">Singles</option><option value="doubles">Doubles</option><option value="team">Team</option>
                 </select>
               </Field>
             </div>

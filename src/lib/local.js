@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { SPORTS } from "../data/sports.js";
 import {
   ok, fail, isEligible, me, isAdmin, isStaffAccount, canManage, can, PERMS, deriveEntries,
-  stagesOf, standings, stageIsDone, tournamentById, BEST_OF_CHOICES, GAME_POINT_CHOICES, gamesToWin, gameOk, drawOrder, scoreFromGames,
+  stagesOf, standings, stageIsDone, tournamentById, BEST_OF_CHOICES, GAME_POINT_CHOICES, gamesToWin, gameOk, drawOrder, TIE_FORMATS, tieNeed, tieRubbers, scoreFromGames,
 } from "./core.js";
 
 const KEY = "warje.db.v1";
@@ -15,6 +15,9 @@ const uid = () =>
   globalThis.crypto?.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 const initial = () => ({
+  teams: [], // { id, categoryId, name, society, createdAt }  (team categories: each team is also a registration with teamId)
+  teamMembers: [], // { id, teamId, name }
+  rubbers: [], // { id, matchId, seq, kind, p1Name, p2Name, score1, score2, winner: 1 | 2 }
   accounts: [], // player: { id, name, mobile, pinHash, role: "player" }
   // admin: { id, name, username, passwordHash, role: "admin" }  (does everything)
   // organiser: { id, name, username, passwordHash, role: "organiser", sport }  (runs one sport's tournament only)
@@ -36,6 +39,9 @@ const upgrade = (s) => {
   let next = {
     ...s,
     tournaments: s.tournaments || [],
+    teams: s.teams || [],
+    teamMembers: s.teamMembers || [],
+    rubbers: s.rubbers || [],
     stages: (s.stages || []).map((st) => (st.published === undefined ? { ...st, published: (s.matches || []).some((m) => m.stageId === st.id) } : st)),
     accounts: s.accounts.map((a) => (a.perms ? a : { ...a, perms: a.role === "organiser" ? ALL : [] })),
   };
@@ -90,7 +96,10 @@ const listeners = new Set();
 // What this visitor may see: players see a stage's matches only once it is published (staff of the sport always see them).
 function makeView() {
   const stageOk = new Map(state.stages.map((st) => [st.id, st.published || canManage(state, state.categories.find((c) => c.id === st.categoryId)?.sport)]));
-  return state.matches.every((m) => stageOk.get(m.stageId)) ? state : { ...state, matches: state.matches.filter((m) => stageOk.get(m.stageId)) };
+  if (state.matches.every((m) => stageOk.get(m.stageId))) return state;
+  const matches = state.matches.filter((m) => stageOk.get(m.stageId));
+  const ids = new Set(matches.map((m) => m.id));
+  return { ...state, matches, rubbers: state.rubbers.filter((r) => ids.has(r.matchId)) };
 }
 
 function commit(next) {
@@ -259,6 +268,7 @@ export async function register({ playerId, categoryId, partnerName = "" }) {
   const player = state.players.find((p) => p.id === playerId);
   const cat = state.categories.find((c) => c.id === categoryId);
   if (!player || !cat) return fail("Player or category not found.");
+  if (cat.format === "team") return fail("Teams are entered by the organiser.");
   if (player.accountId !== state.session) return fail("You can only enter your own players.");
   const t = tournamentById(state, cat.tournamentId);
   if (!t?.regOpen) return fail("Entries for this tournament are closed.");
@@ -277,7 +287,7 @@ export async function withdraw(regId) {
   if (state.matches.some((m) => m.p1RegId === regId || m.p2RegId === regId)) return fail("The draw has started. Clear this category's draw first.");
   const player = state.players.find((p) => p.id === reg.playerId);
   if (player?.accountId !== state.session && !can(state, entrySport(regId), "entries")) return fail("Not allowed.");
-  commit({ ...state, registrations: state.registrations.filter((r) => r.id !== regId) });
+  commit({ ...state, registrations: state.registrations.filter((r) => r.id !== regId), teams: state.teams.filter((t) => t.id !== reg.teamId), teamMembers: state.teamMembers.filter((x) => x.teamId !== reg.teamId) });
   return ok();
 }
 
@@ -329,7 +339,7 @@ export async function deleteTournament(id) {
 }
 
 // ---------- categories (age / gender groups inside a tournament) ----------
-const defaultStage = (categoryId) => ({ id: uid(), categoryId, seq: 1, name: "Knockout", kind: "knockout", groups: 1, legs: 1, advance: 0 });
+const defaultStage = (categoryId, format) => ({ id: uid(), categoryId, seq: 1, name: "Knockout", kind: "knockout", groups: 1, legs: 1, advance: 0, bestOf: null, gamePoints: 11, tieFormat: format === "team" ? "bo3" : null, published: false });
 
 export async function saveCategory(input) {
   const sport = tournamentSport(input.tournamentId);
@@ -343,7 +353,7 @@ export async function saveCategory(input) {
   const fee = Number(input.fee || 0);
   if (!name) return fail("Enter a category name.");
   if (!["M", "F", "X"].includes(input.gender)) return fail("Choose men, women or mixed.");
-  if (!["singles", "doubles"].includes(input.format)) return fail("Choose singles or doubles.");
+  if (!["singles", "doubles", "team"].includes(input.format)) return fail("Choose singles, doubles or team.");
   if (!Number.isInteger(minAge) || !Number.isInteger(maxAge) || minAge < 0 || maxAge < minAge) return fail("Enter a valid age range (minimum cannot be above maximum).");
   if (!Number.isInteger(fee) || fee < 0) return fail("Fee must be a whole number of rupees, 0 or more.");
   const data = { tournamentId: input.tournamentId, sport, name, gender: input.gender, format: input.format, minAge, maxAge, fee };
@@ -352,7 +362,7 @@ export async function saveCategory(input) {
     return ok({ id: input.id });
   }
   const cat = { id: uid(), ...data };
-  commit({ ...state, categories: [...state.categories, cat], stages: [...state.stages, defaultStage(cat.id)] });
+  commit({ ...state, categories: [...state.categories, cat], stages: [...state.stages, defaultStage(cat.id, cat.format)] });
   return ok({ id: cat.id });
 }
 
@@ -385,7 +395,7 @@ export async function addStarterCategories(tournamentId) {
   const added = bands.flatMap(([name, minAge, maxAge]) =>
     ["M", "F"].map((gender) => ({ id: uid(), tournamentId, sport, name, gender, format: "singles", minAge, maxAge, fee: 0 }))
   );
-  commit({ ...state, categories: [...state.categories, ...added], stages: [...state.stages, ...added.map((c) => defaultStage(c.id))] });
+  commit({ ...state, categories: [...state.categories, ...added], stages: [...state.stages, ...added.map((c) => defaultStage(c.id, c.format))] });
   return ok();
 }
 
@@ -395,7 +405,7 @@ const stageSport = (id) => categorySport(stageById(id)?.categoryId);
 const hasMatches = (stageId) => state.matches.some((m) => m.stageId === stageId);
 const laterStageHasMatches = (st) => stagesOf(state, st.categoryId).some((x) => x.seq > st.seq && hasMatches(x.id));
 
-export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints }) {
+export async function saveStage({ id, categoryId, name, kind, groups, legs, advance, bestOf, gamePoints, tieFormat }) {
   if (!categorySport(categoryId)) return fail("Category not found.");
   const e = need(categorySport(categoryId), "categories");
   if (e) return e;
@@ -412,16 +422,19 @@ export async function saveStage({ id, categoryId, name, kind, groups, legs, adva
   const gp = Number(gamePoints || 11);
   if (bo !== null && !BEST_OF_CHOICES.includes(bo)) return fail("Choose best of 1, 3, 5 or 7 games.");
   if (!GAME_POINT_CHOICES.includes(gp)) return fail("Choose 11, 15 or 21 points per game.");
+  const isTeam = state.categories.find((c) => c.id === categoryId)?.format === "team";
+  const tie = isTeam ? tieFormat || "bo3" : null;
+  if (tie && !TIE_FORMATS.some((f) => f.key === tie)) return fail("Choose a team match format.");
   if (!id) {
     const seq = Math.max(0, ...stagesOf(state, categoryId).map((s) => s.seq)) + 1;
-    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, published: false };
+    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, tieFormat: tie, published: false };
     commit({ ...state, stages: [...state.stages, st] });
     return ok({ id: st.id });
   }
   const old = state.stages.find((s) => s.id === id && s.categoryId === categoryId);
   if (!old) return fail("Stage not found.");
-  if (hasMatches(id) && (old.kind !== kind || old.groups !== g || old.legs !== l || (old.bestOf ?? null) !== bo || (old.gamePoints ?? 11) !== gp)) return fail("This stage already has matches. Clear them before changing its format.");
-  commit({ ...state, stages: state.stages.map((s) => (s.id === id ? { ...s, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp } : s)) });
+  if (hasMatches(id) && (old.kind !== kind || old.groups !== g || old.legs !== l || (old.bestOf ?? null) !== bo || (old.gamePoints ?? 11) !== gp || (old.tieFormat ?? null) !== tie)) return fail("This stage already has matches. Clear them before changing its format.");
+  commit({ ...state, stages: state.stages.map((s) => (s.id === id ? { ...s, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, tieFormat: tie } : s)) });
   return ok({ id });
 }
 
@@ -651,7 +664,8 @@ export async function saveScore(matchId, { score1, score2, note, games, result, 
   const locked = resultLocked(m);
   if (locked) return fail(locked);
   const st = stageById(m.stageId);
-  const needed = gamesToWin(st.bestOf);
+  if (st.tieFormat && type !== "walkover") return fail("Enter the result of each rubber of this team match.");
+  const needed = st.tieFormat ? tieNeed(st.tieFormat) : gamesToWin(st.bestOf);
   const winnerId = (w) => (w === 1 ? m.p1RegId : m.p2RegId);
   let s1, s2, win, kept = null;
   if (type === "walkover") {
@@ -699,7 +713,7 @@ export async function clearScore(matchId) {
   if (m.bye) return fail("A bye has no score.");
   const locked = resultLocked(m);
   if (locked) return fail(locked);
-  commit({ ...state, matches: state.matches.map((x) => (x.id === matchId ? { ...x, score1: null, score2: null, winnerRegId: null, status: "scheduled", games: null, resultType: "played", note: "" } : x)) });
+  commit({ ...state, matches: state.matches.map((x) => (x.id === matchId ? { ...x, score1: null, score2: null, winnerRegId: null, status: "scheduled", games: null, resultType: "played", note: "" } : x)), rubbers: state.rubbers.filter((r) => r.matchId !== matchId) });
   return ok();
 }
 
@@ -737,5 +751,80 @@ export async function setSeed(regId, seed) {
   if (state.matches.some((m) => m.categoryId === r.categoryId)) return fail("The draw has started. Seeds can no longer change.");
   if (v !== null && state.registrations.some((x) => x.categoryId === r.categoryId && x.seed === v && x.id !== regId)) return fail(`Seed ${v} is already given to another entry.`);
   commit({ ...state, registrations: state.registrations.map((x) => (x.id === regId ? { ...x, seed: v } : x)) });
+  return ok();
+}
+
+// ---------- teams ----------
+export async function saveTeam({ id, categoryId, name, society, members }) {
+  const cat = state.categories.find((c) => c.id === categoryId);
+  if (!cat) return fail("Category not found.");
+  const e = need(cat.sport, "entries");
+  if (e) return e;
+  if (cat.format !== "team") return fail("This category is not a team category.");
+  name = (name || "").trim();
+  if (!name) return fail("Enter the team name.");
+  if (state.teams.some((t) => t.categoryId === categoryId && t.name.trim().toLowerCase() === name.toLowerCase() && t.id !== id)) return fail("Another team in this category already has this name.");
+  const list = (Array.isArray(members) ? members : String(members || "").split("\n")).map((x) => x.trim()).filter(Boolean);
+  let teamId = id;
+  let teams = state.teams;
+  let registrations = state.registrations;
+  if (!id) {
+    if (state.matches.some((m) => m.categoryId === categoryId)) return fail("The draw for this category has started. Entries are closed.");
+    teamId = uid();
+    teams = [...teams, { id: teamId, categoryId, name, society: (society || "").trim(), createdAt: new Date().toISOString() }];
+    registrations = [...registrations, { id: uid(), playerId: null, teamId, categoryId, partnerName: "", seed: null, paid: false, paidAt: null, createdAt: new Date().toISOString() }];
+  } else {
+    if (!teams.some((t) => t.id === id && t.categoryId === categoryId)) return fail("Team not found.");
+    teams = teams.map((t) => (t.id === id ? { ...t, name, society: (society || "").trim() } : t));
+  }
+  commit({ ...state, teams, registrations, teamMembers: [...state.teamMembers.filter((x) => x.teamId !== teamId), ...list.map((n) => ({ id: uid(), teamId, name: n }))] });
+  return ok({ id: teamId });
+}
+
+export async function deleteTeam(id) {
+  const t = state.teams.find((x) => x.id === id);
+  if (!t) return fail("Team not found.");
+  const e = need(categorySport(t.categoryId), "entries");
+  if (e) return e;
+  const reg = state.registrations.find((r) => r.teamId === id);
+  if (reg && state.matches.some((m) => m.p1RegId === reg.id || m.p2RegId === reg.id)) return fail("This team is already in a match. Clear the draw first.");
+  commit({ ...state, teams: state.teams.filter((x) => x.id !== id), teamMembers: state.teamMembers.filter((x) => x.teamId !== id), registrations: state.registrations.filter((r) => r.teamId !== id) });
+  return ok();
+}
+
+// One rubber of a team match. The tie is decided as soon as a team has won most rubbers.
+export async function saveRubber(matchId, { seq, p1, p2, score1, score2 }) {
+  const m = state.matches.find((x) => x.id === matchId);
+  if (!m) return fail("Match not found.");
+  const e = need(categorySport(m.categoryId), "scores");
+  if (e) return e;
+  const st = stageById(m.stageId);
+  if (!st.tieFormat) return fail("This is not a team match.");
+  if (m.bye) return fail("A bye has no score.");
+  if (!m.p1RegId || !m.p2RegId) return fail("Both teams must be set before entering a score.");
+  const locked = resultLocked(m);
+  if (locked) return fail(locked);
+  const fmt = tieRubbers(st.tieFormat);
+  const n = Number(seq);
+  if (!Number.isInteger(n) || n < 1 || n > fmt.length) return fail(`This team match has ${fmt.length} rubbers.`);
+  const a = Number(score1);
+  const b = Number(score2);
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0) return fail("Enter games won as whole numbers.");
+  if (a === b) return fail("A rubber cannot end level.");
+  if (st.bestOf) {
+    const g = gamesToWin(st.bestOf);
+    if (Math.max(a, b) !== g || Math.min(a, b) >= g) return fail(`This is a best of ${st.bestOf} rubber: the winner has ${g} games and the other fewer.`);
+  }
+  const need2 = tieNeed(st.tieFormat);
+  const others = state.rubbers.filter((r) => r.matchId === matchId && r.seq !== n);
+  if (others.filter((r) => r.winner === 1).length >= need2 || others.filter((r) => r.winner === 2).length >= need2) return fail("This team match is already decided.");
+  const rubbers = [...state.rubbers.filter((r) => !(r.matchId === matchId && r.seq === n)), { id: uid(), matchId, seq: n, kind: fmt[n - 1], p1Name: (p1 || "").trim(), p2Name: (p2 || "").trim(), score1: a, score2: b, winner: a > b ? 1 : 2 }];
+  const mine = rubbers.filter((r) => r.matchId === matchId);
+  const w1 = mine.filter((r) => r.winner === 1).length;
+  const w2 = mine.filter((r) => r.winner === 2).length;
+  const decided = w1 >= need2 || w2 >= need2;
+  commit({ ...state, rubbers, matches: state.matches.map((x) => (x.id !== matchId ? x : decided
+    ? { ...x, score1: w1, score2: w2, status: "done", resultType: "played", games: null, winnerRegId: w1 > w2 ? m.p1RegId : m.p2RegId }
+    : { ...x, score1: null, score2: null, status: "scheduled", winnerRegId: null })) });
   return ok();
 }

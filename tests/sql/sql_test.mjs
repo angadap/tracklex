@@ -8,7 +8,7 @@ create schema auth; create table auth.users (id uuid primary key default gen_ran
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 grant usage on schema public to anon, authenticated, service_role; grant usage on schema auth to anon, authenticated, service_role;
 `);
-for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds"]) {
+for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams"]) {
   try { await db.exec(fs.readFileSync(M+f+".sql","utf8")); console.log("applied", f); }
   catch (e) { console.log("MIGRATION FAILED", f, e.message); process.exit(2); }
 }
@@ -320,5 +320,68 @@ check("auth_attempt not callable by users", !(await as(admin,"select auth_attemp
   await expectOk("generate seeded 5-player knockout", orgDraws, "select generate_stage($1)", [st5]);
   const ms5 = await su("select * from matches where stage_id=$1 order by seq",[st5]);
   check("5 seeded entries: 4 slots in round 1, 3 byes, top seed has a bye", ms5.length===4 && ms5.filter(m=>m.bye).length===3 && ms5.find(m=>m.bye&&m.p1_reg_id===r5[4]));
+}
+
+// ---- 0011: team events
+{
+  const catT = (await expectOk("admin creates a team category", admin, "select save_category(null,$1,'Societies','X','team',0,120,0) as id", [T])).rows[0].id;
+  const stT = (await stagesOf(catT))[0].id;
+  check("a new team category starts with a bo3 team stage", (await stagesOf(catT))[0].tie_format==="bo3");
+  await expectFail("players cannot enter a team category themselves", players[0].acc, "select register_entry($1,$2,'')", [players[0].pl,catT], /organiser/);
+  await expectFail("scorer cannot add teams", orgScorer, "select save_team(null,$1,'Kumar Park','Kumar Park',array['A','B'])", [catT], /permission/);
+  const ids=[];
+  for (const [n,so] of [["Kumar Park","Kumar Park"],["Warje Gaon","Warje"],["Sai Heights","Sai"],["Green Acres","Green"]]) {
+    const r = await expectOk("organiser adds team "+n, orgFull, "select save_team(null,$1,$2,$3,array['P1','P2','P3 ','']) as id", [catT,n,so]); ids.push(r.rows[0].id);
+  }
+  await expectFail("duplicate team name refused", orgFull, "select save_team(null,$1,' kumar park ','x',array[]::text[])", [catT], /already/);
+  await expectFail("team in a singles category refused", orgFull, "select save_team(null,$1,'X','',array[]::text[])", [catRR], /not a team/);
+  check("each team is an entry with 3 members (blank ignored)", (await su("select count(*)::int c from registrations where category_id=$1 and team_id is not null",[catT]))[0].c===4
+    && (await su("select count(*)::int c from team_members where team_id=$1",[ids[0]]))[0].c===3);
+  const le = (await as(null,"select * from list_entries() where category_id=$1 order by name",[catT])).rows;
+  check("public entry names are team names", le.map(r=>r.name).join()==="Green Acres,Kumar Park,Sai Heights,Warje Gaon");
+  await expectFail("bad tie format refused", admin, "select save_stage($1,$2,'KO','knockout',1,1,0,null,11,'bo9')", [stT,catT], /team match format/);
+  await expectOk("team stage defaults to bo3 ties", admin, "select save_stage($1,$2,'KO','knockout',1,1,0,null,11,null)", [stT,catT]);
+  check("tie format stored", (await su("select tie_format from stages where id=$1",[stT]))[0].tie_format==="bo3");
+  check("non-team stage never has a tie format", (await su("select tie_format from stages where category_id=$1",[catRR])).every(r=>r.tie_format===null));
+  await expectOk("generate team knockout", orgDraws, "select generate_stage($1)", [stT]);
+  await expectFail("teams cannot be added after the draw", orgFull, "select save_team(null,$1,'Late','',array[]::text[])", [catT], /started/);
+  await expectFail("team in a match cannot be deleted", orgFull, "select delete_team($1)", [ids[0]], /already in a match/);
+  const sf = await su("select * from matches where stage_id=$1 and round=1 order by seq",[stT]);
+  check("2 semi-finals", sf.length===2);
+  await expectFail("plain score refused for a team match", orgScorer, "select save_score($1,2,1,'')", [sf[0].id], /rubber/);
+  await expectFail("rubber 4 does not exist in bo3", orgScorer, "select save_rubber($1,4,'a','b',2,0)", [sf[0].id], /3 rubbers/);
+  await expectFail("rubber cannot end level", orgScorer, "select save_rubber($1,1,'a','b',1,1)", [sf[0].id], /level/);
+  await expectFail("draws-only organiser cannot score rubbers", orgDraws, "select save_rubber($1,1,'a','b',2,0)", [sf[0].id], /permission/);
+  await expectOk("rubber 1 to team 1", orgScorer, "select save_rubber($1,1,'P1','Q1',2,0)", [sf[0].id]);
+  let m = (await su("select * from matches where id=$1",[sf[0].id]))[0];
+  check("one rubber does not finish the tie", m.status==="scheduled" && m.score1===null);
+  await expectOk("rubber 2 to team 2", orgScorer, "select save_rubber($1,2,'P2','Q2',0,2)", [sf[0].id]);
+  m = (await su("select * from matches where id=$1",[sf[0].id]))[0];
+  check("1-1 is not finished", m.status==="scheduled");
+  await expectOk("doubles rubber to team 1", orgScorer, "select save_rubber($1,3,'P1 & P2','Q1 & Q2',2,1)", [sf[0].id]);
+  m = (await su("select * from matches where id=$1",[sf[0].id]))[0];
+  check("2-1 ends the tie: winner is team 1", m.status==="done" && m.score1===2 && m.score2===1 && m.winner_reg_id===m.p1_reg_id);
+  check("rubber kinds follow the format", (await su("select string_agg(kind,',' order by seq) k from rubbers where match_id=$1",[sf[0].id]))[0].k==="singles,singles,doubles");
+  await expectOk("a rubber can be corrected: rubber 3 to team 2 makes it 1-2", orgScorer, "select save_rubber($1,3,'P1 & P2','Q1 & Q2',0,2)", [sf[0].id]);
+  m = (await su("select * from matches where id=$1",[sf[0].id]))[0];
+  check("tie flips to team 2", m.score1===1 && m.score2===2 && m.winner_reg_id===m.p2_reg_id);
+  await expectOk("clear the tie", orgScorer, "select clear_score($1)", [sf[0].id]);
+  check("clearing removes rubbers", (await su("select count(*)::int c from rubbers where match_id=$1",[sf[0].id]))[0].c===0);
+  await expectOk("walkover works for a team match", orgScorer, "select save_score($1,0,0,'',null,'walkover',1)", [sf[0].id]);
+  m = (await su("select * from matches where id=$1",[sf[0].id]))[0];
+  check("team walkover is 2-0 rubbers", m.score1===2 && m.score2===0 && m.result_type==="walkover");
+  // best-of-3 games per rubber, bo5s format
+  await expectOk("clear stage", orgDraws, "select clear_stage($1)", [stT]);
+  await expectOk("stage: five singles, best of 3 games per rubber", admin, "select save_stage($1,$2,'KO','knockout',1,1,0,3,11,'bo5s')", [stT,catT]);
+  await as(orgDraws,"select generate_stage($1)",[stT]);
+  const sf2 = await su("select * from matches where stage_id=$1 order by seq",[stT]);
+  await expectFail("best-of-3 rubber must have the winner on 2 games", orgScorer, "select save_rubber($1,1,'a','b',3,0)", [sf2[0].id], /best of 3/);
+  for (let i=1;i<=3;i++) await as(orgScorer,"select save_rubber($1,$2,'a','b',2,1)",[sf2[0].id,i]);
+  m = (await su("select * from matches where id=$1",[sf2[0].id]))[0];
+  check("bo5s: three rubbers decide it", m.status==="done" && m.score1===3 && m.score2===0);
+  await expectFail("no rubber after the tie is decided", orgScorer, "select save_rubber($1,4,'a','b',2,0)", [sf2[0].id], /already decided/);
+  check("rubbers hidden while the stage is a draft", (await as(null,"select * from rubbers where match_id=$1",[sf2[0].id])).rows.length===0);
+  await as(orgDraws,"select publish_stage($1,true)",[stT]);
+  check("rubbers visible once published", (await as(null,"select * from rubbers where match_id=$1",[sf2[0].id])).rows.length===3);
 }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

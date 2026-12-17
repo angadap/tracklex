@@ -1,0 +1,61 @@
+// Demo backend: team categories, team matches made of rubbers.
+const mem = {}; globalThis.localStorage = { getItem:k=>mem[k]??null, setItem:(k,v)=>{mem[k]=String(v)}, removeItem:k=>{delete mem[k]} };
+globalThis.sessionStorage = { getItem:k=>mem["s:"+k]??null, setItem:(k,v)=>{mem["s:"+k]=String(v)}, removeItem:k=>{delete mem["s:"+k]} };
+const db = await import(new URL("../../src/lib/db.js", import.meta.url).href);
+let pass=0, fail=0;
+const t=(name,res,expectOk,re)=>{ const good=(res.ok===expectOk)&&(!re||expectOk||re.test(res.error)); good?pass++:fail++; console.log(good?"PASS":"FAIL", name, res.ok?"(allowed)":"("+res.error+")"); };
+const is=(name,a,b)=>{ const good=JSON.stringify(a)===JSON.stringify(b); good?pass++:fail++; console.log(good?"PASS":"FAIL", name, good?"":`got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
+await db.ensureDemoAdmin();
+await db.staffSignIn({username:"admin",password:"admin123"});
+const TID=(await db.saveTournament({sport:"table-tennis",name:"Cup",season:2026})).id;
+const cid=(await db.saveCategory({tournamentId:TID,name:"Societies",gender:"X",format:"team",minAge:0,maxAge:120,fee:0})).id;
+const sid=db.getState().stages.find(x=>x.categoryId===cid).id;
+is("category label says Teams", db.categoryLabel(db.getState().categories.find(c=>c.id===cid)), "Societies · Teams");
+const ids=[];
+for (const [n,so] of [["Kumar Park","Kumar Park"],["Warje Gaon","Warje"],["Sai Heights","Sai"],["Green Acres","Green"]]) {
+  const r=await db.saveTeam({categoryId:cid,name:n,society:so,members:"P1\nP2\n P3 \n"}); t("add team "+n, r, true); ids.push(r.id);
+}
+t("duplicate name refused", await db.saveTeam({categoryId:cid,name:" kumar park ",society:"x",members:""}), false, /already/);
+is("entries carry team names", db.getState().entries.filter(e=>e.categoryId===cid).map(e=>e.name).sort(), ["Green Acres","Kumar Park","Sai Heights","Warje Gaon"]);
+is("members trimmed, blanks dropped", db.teamMembersOf(db.getState(),ids[0]), ["P1","P2","P3"]);
+t("rename a team", await db.saveTeam({id:ids[3],categoryId:cid,name:"Green Acres A",society:"Green",members:["X"]}), true);
+is("stage defaults to bo3 ties", db.getState().stages.find(s=>s.id===sid).tieFormat, "bo3");
+t("bad tie format refused", await db.saveStage({id:sid,categoryId:cid,name:"KO",kind:"knockout",tieFormat:"bo9"}), false, /team match format/);
+t("make the draw", await db.generateStage(sid), true);
+t("no new teams after the draw", await db.saveTeam({categoryId:cid,name:"Late",society:"",members:""}), false, /started/);
+t("team in a match cannot be deleted", await db.deleteTeam(ids[0]), false, /already in a match/);
+const [a,b]=db.getState().matches.filter(m=>m.stageId===sid).sort((x,y)=>x.seq-y.seq);
+t("plain score refused", await db.saveScore(a.id,{score1:2,score2:1}), false, /rubber/);
+t("rubber 4 does not exist", await db.saveRubber(a.id,{seq:4,score1:2,score2:0}), false, /3 rubbers/);
+t("rubber cannot end level", await db.saveRubber(a.id,{seq:1,score1:1,score2:1}), false, /level/);
+t("rubber 1 to team 1", await db.saveRubber(a.id,{seq:1,p1:"P1",p2:"Q1",score1:2,score2:0}), true);
+is("one rubber: not finished", db.getState().matches.find(m=>m.id===a.id).status, "scheduled");
+t("rubber 2 to team 2", await db.saveRubber(a.id,{seq:2,p1:"P2",p2:"Q2",score1:0,score2:2}), true);
+t("doubles rubber to team 1", await db.saveRubber(a.id,{seq:3,p1:"P1 & P2",p2:"Q1 & Q2",score1:2,score2:1}), true);
+let m=db.getState().matches.find(x=>x.id===a.id);
+is("2-1 ends the tie, team 1 wins", [m.status,m.score1,m.score2,m.winnerRegId===a.p1RegId], ["done",2,1,true]);
+is("rubber kinds follow the format", db.rubbersOf(db.getState(),a.id).map(r=>r.kind), ["singles","singles","doubles"]);
+t("correct rubber 3 to team 2", await db.saveRubber(a.id,{seq:3,p1:"P1 & P2",p2:"Q1 & Q2",score1:0,score2:2}), true);
+m=db.getState().matches.find(x=>x.id===a.id);
+is("tie flips to team 2", [m.score1,m.score2,m.winnerRegId===a.p2RegId], [1,2,true]);
+t("clear the tie", await db.clearScore(a.id), true);
+is("rubbers removed", db.rubbersOf(db.getState(),a.id).length, 0);
+t("walkover works", await db.saveScore(a.id,{result:"walkover",winner:1}), true);
+m=db.getState().matches.find(x=>x.id===a.id);
+is("team walkover is 2-0", [m.score1,m.score2,m.resultType], [2,0,"walkover"]);
+// bo5s with best-of-3 games per rubber
+t("clear stage", await db.clearStage(sid), true);
+t("stage: five singles, best of 3 games per rubber", await db.saveStage({id:sid,categoryId:cid,name:"KO",kind:"knockout",tieFormat:"bo5s",bestOf:3,gamePoints:11}), true);
+await db.generateStage(sid);
+const c=db.getState().matches.find(x=>x.stageId===sid);
+t("winner must have 2 games", await db.saveRubber(c.id,{seq:1,score1:3,score2:0}), false, /best of 3/);
+for (let i=1;i<=3;i++) t("rubber "+i, await db.saveRubber(c.id,{seq:i,score1:2,score2:1}), true);
+is("three rubbers decide a bo5s tie", db.getState().matches.find(x=>x.id===c.id).score1, 3);
+t("no rubber after decided", await db.saveRubber(c.id,{seq:4,score1:2,score2:0}), false, /already decided/);
+// players cannot enter a team category
+await db.signOut(); await db.signUp({name:"Pia",mobile:"9876500099",pin:"4321"});
+await db.savePlayer({name:"Pia",dob:"1996-05-10",gender:"F",society:"",relation:"self"});
+t("player cannot register for a team category", await db.register({playerId:db.getState().players[0].id,categoryId:cid}), false, /organiser/);
+await db.signOut();
+is("signed-out visitor sees no rubbers of an unpublished stage", db.getState().rubbers.length, 0);
+console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);
