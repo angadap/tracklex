@@ -226,3 +226,68 @@ export function deriveEntries(s) {
 }
 
 export const formatMoney = (n) => (Number(n) > 0 ? `₹${Number(n).toLocaleString("en-IN")}` : "Free");
+
+
+// ---------- the first draw: seeds and society separation (mirrors the SQL functions draw_order and separate_societies) ----------
+export function seedSlots(b) {
+  let arr = [1];
+  let sz = 1;
+  while (sz < b) {
+    sz *= 2;
+    arr = arr.flatMap((x) => [x, sz + 1 - x]);
+  }
+  return arr;
+}
+
+// Society of an entry (a player's society, or a team's), lower case; empty when not filled in.
+export function regSociety(s, regId) {
+  const r = s.registrations.find((x) => x.id === regId);
+  if (!r) return "";
+  if (r.teamId) return (s.teams || []).find((t) => t.id === r.teamId)?.society?.trim().toLowerCase() || "";
+  return s.players.find((p) => p.id === r.playerId)?.society?.trim().toLowerCase() || "";
+}
+
+// Swaps entries between pairs (1,2), (3,4) ... so that two of the same (non-empty) society do not meet in round 1 where possible. Locked slots never move.
+export function separateSocieties(s, a, locked = []) {
+  const x = [...a];
+  const n = x.length;
+  const soc = (id) => (id ? regSociety(s, id) : "");
+  for (let pass = 0; pass < 50; pass++) {
+    let moved = false;
+    for (let i = 0; i + 1 < n; i += 2) {
+      if (!x[i] || !x[i + 1] || !soc(x[i]) || soc(x[i]) !== soc(x[i + 1]) || locked[i + 1]) continue;
+      for (let j = 0; j < n; j++) {
+        if (!x[j] || locked[j] || (j >> 1) === (i >> 1)) continue;
+        if (soc(x[j]) && soc(x[j]) === soc(x[i])) continue;
+        const pj = j % 2 === 0 ? j + 1 : j - 1;
+        if (x[pj] && soc(x[i + 1]) && soc(x[i + 1]) === soc(x[pj])) continue;
+        [x[i + 1], x[j]] = [x[j], x[i + 1]];
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) break;
+  }
+  return x;
+}
+
+// Order of a stage's first draw. Knockout with seeds: a standard bracket (nulls = byes). Otherwise seeds first, then the rest at random.
+export function drawOrder(s, categoryId, kind, shuffle) {
+  const regs = s.registrations.filter((r) => r.categoryId === categoryId);
+  const seeds = regs.filter((r) => r.seed != null).sort((a, b) => a.seed - b.seed).map((r) => r.id);
+  const rest = shuffle(regs.filter((r) => r.seed == null).map((r) => r.id));
+  if (kind !== "knockout") return [...seeds, ...rest];
+  const n = seeds.length + rest.length;
+  if (!seeds.length) return separateSocieties(s, rest);
+  let b = 1;
+  while (b < n) b *= 2;
+  const slots = seedSlots(b);
+  const res = new Array(b).fill(null);
+  const locked = new Array(b).fill(false);
+  let free = 0;
+  slots.forEach((num, i) => {
+    if (num <= seeds.length) { res[i] = seeds[num - 1]; locked[i] = true; }
+    else if (num <= n) res[i] = rest[free++];
+  });
+  return separateSocieties(s, res, locked);
+}

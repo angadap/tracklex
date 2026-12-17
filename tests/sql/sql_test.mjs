@@ -8,7 +8,7 @@ create schema auth; create table auth.users (id uuid primary key default gen_ran
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 grant usage on schema public to anon, authenticated, service_role; grant usage on schema auth to anon, authenticated, service_role;
 `);
-for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores"]) {
+for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds"]) {
   try { await db.exec(fs.readFileSync(M+f+".sql","utf8")); console.log("applied", f); }
   catch (e) { console.log("MIGRATION FAILED", f, e.message); process.exit(2); }
 }
@@ -80,6 +80,12 @@ await expectFail("next stage refused while stage 1 unfinished", orgFull, "select
 // scores: p1 wins 2-1, scorer enters them
 for (const m of ms1) await as(orgScorer,"select save_score($1,2,1,'')",[m.id]);
 check("all stage 1 matches done", (await su("select count(*)::int c from matches where stage_id=$1 and status='done'",[st1]))[0].c===12);
+const hidden = (await as(null,"select * from stage_standings($1)",[st1])).rows;
+check("unpublished stage: standings hidden from anonymous", hidden.length===0);
+check("unpublished stage: matches hidden from anonymous", (await as(null,"select * from matches where stage_id=$1",[st1])).rows.length===0);
+check("unpublished stage: matches visible to the organiser", (await as(orgFull,"select * from matches where stage_id=$1",[st1])).rows.length===12);
+await expectFail("scorer cannot publish", orgScorer, "select publish_stage($1,true)", [st1], /permission/);
+await expectOk("organiser publishes stage 1", orgFull, "select publish_stage($1,true)", [st1]);
 const stand = (await as(null,"select * from stage_standings($1) order by group_no, rank",[st1])).rows;
 // anon may call standings (public)
 check("standings: 8 rows, 4 per group, played 3 each", stand.length===8 && stand.every(r=>r.played===3) && [1,2].every(g=>stand.filter(r=>r.group_no===g).length===4));
@@ -100,6 +106,8 @@ await expectFail("semi result locked once final exists", orgScorer, "select save
 await as(orgScorer,"select save_score($1,2,1,'')",[fin[0].id]);
 await expectFail("no more rounds after the final", orgFull, "select generate_stage($1)", [st2], /champion/);
 await expectFail("draws-only organiser cannot score", orgDraws, "select save_score($1,1,2,'')", [fin[0].id], /permission/);
+await expectFail("published stage 1 cannot be cleared", orgDraws, "select clear_stage($1)", [st1], /locked/);
+await expectOk("unpublish stage 1", orgDraws, "select publish_stage($1,false)", [st1]);
 await expectOk("clear_stage on stage 1 removes everything after it", orgDraws, "select clear_stage($1)", [st1]);
 check("no matches left in the category", (await su("select count(*)::int c from matches where category_id=$1",[catRR]))[0].c===0);
 await expectOk("stage can be edited again", admin, "select save_stage($1,$2,'Groups','round_robin',1,2,2)", [st1,catRR]);
@@ -271,5 +279,46 @@ check("auth_attempt not callable by users", !(await as(admin,"select auth_attemp
   check("game_ok accepts 11-9 and 14-12", (await su("select game_ok(11,9,11) a, game_ok(14,12,11) b"))[0].a && (await su("select game_ok(14,12,11) b"))[0].b);
   check("game_ok rejects 14-11 and 10-3 at 11", !(await su("select game_ok(14,11,11) a"))[0].a && !(await su("select game_ok(10,3,11) a"))[0].a);
   check("game_ok at 21 accepts 21-19", (await su("select game_ok(21,19,21) a"))[0].a);
+}
+
+// ---- 0010: publish/lock, seeds, society-aware draw
+{
+  const cat = await mk("Seeded"); const st = (await stagesOf(cat))[0].id;
+  const regs=[]; const soc=["A","A","A","B","B","B","C","C"];
+  for (let i=0;i<8;i++) { await su("update players set society=$1 where id=$2",[soc[i],players[i].pl]); const r=await as(players[i].acc,"select register_entry($1,$2,'') as id",[players[i].pl,cat]); regs.push(r.rows[0].id); }
+  await expectFail("scorer cannot set seeds", orgScorer, "select set_seed($1,1)", [regs[0]], /permission/);
+  await expectFail("seed 0 refused", orgDraws, "select set_seed($1,0)", [regs[0]], /1 to 999/);
+  await expectOk("seed 1", orgDraws, "select set_seed($1,1)", [regs[0]]);
+  await expectOk("seed 2", orgDraws, "select set_seed($1,2)", [regs[1]]);
+  await expectFail("duplicate seed refused", orgDraws, "select set_seed($1,2)", [regs[2]], /already/);
+  check("seed bracket order for 8", (await su("select seed_slots(8) s"))[0].s.join()==="1,8,4,5,2,7,3,6");
+  for (let trial=0; trial<8; trial++) {
+    await as(orgDraws,"select clear_stage($1)",[st]);
+    await as(orgDraws,"select publish_stage($1,false)",[st]);
+    await as(orgDraws,"select generate_stage($1)",[st]);
+    const ms = await su("select * from matches where stage_id=$1 and round=1 order by seq",[st]);
+    const pos = (id)=>ms.findIndex(m=>m.p1_reg_id===id||m.p2_reg_id===id);
+    const ok1 = ms.length===4 && pos(regs[0])===0 && pos(regs[1])===2;   // seeds 1 and 2 on opposite halves
+    const same = ms.filter(m=>m.p2_reg_id && soc[regs.indexOf(m.p1_reg_id)]===soc[regs.indexOf(m.p2_reg_id)]).length;
+    if (!ok1 || same>0) { check("seeded draw trial "+trial+" (same-society pairs: "+same+")", false); break; }
+    if (trial===7) check("8 seeded draws: seeds 1 and 2 on opposite halves, no same-society pair in round 1", true);
+  }
+  await expectFail("unpublished draw cannot be published twice-empty", orgDraws, "select publish_stage($1,true)", [(await stagesOf(await mk("Empty")))[0].id], /Make the matches/);
+  await expectOk("publish the draw", orgDraws, "select publish_stage($1,true)", [st]);
+  await expectFail("published draw cannot be cleared", orgDraws, "select clear_stage($1)", [st], /locked/);
+  const m1 = (await su("select * from matches where stage_id=$1 and not bye limit 1",[st]))[0];
+  await expectFail("published draw: players cannot be swapped", orgDraws, "select save_match($1,null,$2,$3,'',1,null)", [m1.id, m1.p2_reg_id, m1.p1_reg_id], /locked/);
+  await expectFail("published draw: match cannot be deleted", orgDraws, "select delete_match($1)", [m1.id], /locked/);
+  await expectOk("scores still allowed when published", orgScorer, "select save_score($1,2,0,'')", [m1.id]);
+  await expectFail("seeds frozen after the draw", orgDraws, "select set_seed($1,5)", [regs[3]], /started/);
+  await expectOk("unpublish", orgDraws, "select publish_stage($1,false)", [st]);
+  check("unpublished again: anonymous sees nothing", (await as(null,"select * from matches where stage_id=$1",[st])).rows.length===0);
+  // odd counts with seeds: 5 entries, 1 seed -> byes go to the top seed
+  const cat5 = await mk("Seeded 5"); const st5=(await stagesOf(cat5))[0].id; const r5=[];
+  for (let i=0;i<5;i++) { const r=await as(players[i].acc,"select register_entry($1,$2,'') as id",[players[i].pl,cat5]); r5.push(r.rows[0].id); }
+  await as(orgDraws,"select set_seed($1,1)",[r5[4]]);
+  await expectOk("generate seeded 5-player knockout", orgDraws, "select generate_stage($1)", [st5]);
+  const ms5 = await su("select * from matches where stage_id=$1 order by seq",[st5]);
+  check("5 seeded entries: 4 slots in round 1, 3 byes, top seed has a bye", ms5.length===4 && ms5.filter(m=>m.bye).length===3 && ms5.find(m=>m.bye&&m.p1_reg_id===r5[4]));
 }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

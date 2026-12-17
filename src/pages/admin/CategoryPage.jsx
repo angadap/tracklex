@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useParams, Navigate } from "react-router-dom";
-import { Plus, Shuffle, ChevronUp, ChevronDown, Pencil, Trash2, CalendarPlus } from "lucide-react";
+import { Plus, Shuffle, ChevronUp, ChevronDown, Pencil, Trash2, CalendarPlus, Eye, EyeOff, Lock } from "lucide-react";
 import {
   useDb, can, categoryLabel, tournamentById, stagesOf, stageMatches, stageSummary, entryCount, STAGE_KINDS, kindLabel,
-  BEST_OF_CHOICES, GAME_POINT_CHOICES, scoreFromGames, saveStage, deleteStage, moveStage, generateStage, clearStage, saveMatch, deleteMatch, setSchedule, saveScore, clearScore, entryName,
+  BEST_OF_CHOICES, GAME_POINT_CHOICES, scoreFromGames, publishStage, setSeed, saveStage, deleteStage, moveStage, generateStage, clearStage, saveMatch, deleteMatch, setSchedule, saveScore, clearScore, entryName,
 } from "../../lib/db.js";
 import { TopBar, Page, Btn, Card, Chip, Empty, Sheet, Field, ErrorText, SectionTitle, inputCls } from "../../components/ui.jsx";
 import { StandingsTable, MatchesByRound } from "../../components/CategoryResults.jsx";
@@ -134,6 +134,24 @@ export default function CategoryPage() {
     <>
       <TopBar title={categoryLabel(cat)} back={`/admin/tournaments/${cat.tournamentId}`} backLabel={t?.name || "Tournament"} sub={`Ages ${cat.minAge}–${cat.maxAge} · ${n} ${n === 1 ? "entry" : "entries"}`} />
       <Page>
+        {mayDraw && n >= 2 && !db.matches.some((m) => m.categoryId === cat.id) && (
+          <section className="mb-6">
+            <SectionTitle>Seeds</SectionTitle>
+            <p className="-mt-2 mb-3 text-sm text-soft">Optional. Seed 1 is the strongest. Seeds are kept apart in the draw, and byes go to the top seeds. Players of the same society are kept apart in round 1 where possible.</p>
+            <ul className="space-y-1.5">
+              {entries.map((x) => {
+                const r = db.registrations.find((g) => g.id === x.id);
+                return (
+                  <li key={x.id} className="flex items-center gap-3 rounded-xl bg-surface px-4 py-2">
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold">{x.name}</span>
+                    <input aria-label={`Seed for ${x.name}`} className={`${inputCls} !h-10 w-20 text-center`} inputMode="numeric" placeholder="None" defaultValue={r?.seed ?? ""}
+                      onBlur={async (e) => { if (String(e.target.value) !== String(r?.seed ?? "")) { const res = await run(setSeed(x.id, e.target.value)); if (!res.ok) e.target.value = r?.seed ?? ""; } }} />
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
         <SectionTitle>Rounds</SectionTitle>
         <p className="-mt-2 mb-3 text-sm text-soft">
           A category runs through its stages in order. For example, a round robin in groups where the top 2 advance, then a knockout.
@@ -154,7 +172,10 @@ export default function CategoryPage() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-bold">{st.name}</p>
                       <p className="mt-0.5 text-[13px] text-soft">{stageSummary(st)}</p>
-                      <div className="mt-2"><Chip tone={ms.length && played === total ? "good" : "neutral"}>{ms.length ? `${played} of ${total} played` : "No matches yet"}</Chip></div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        <Chip tone={ms.length && played === total ? "good" : "neutral"}>{ms.length ? `${played} of ${total} played` : "No matches yet"}</Chip>
+                        {ms.length > 0 && (st.published ? <Chip tone="good"><Lock size={11} className="mr-1 inline" aria-hidden="true" />Published</Chip> : <Chip tone="warn">Draft, hidden from players</Chip>)}
+                      </div>
                     </div>
                     {mayEdit && (
                       <div className="flex shrink-0 items-center gap-1">
@@ -176,6 +197,11 @@ export default function CategoryPage() {
                         <CalendarPlus size={16} aria-hidden="true" /> Add match slot
                       </Btn>
                       {ms.length > 0 && (
+                        <Btn variant={st.published ? "soft" : "primary"} className="h-11 flex-1 px-4 text-sm" onClick={() => run(publishStage(st.id, !st.published))}>
+                          {st.published ? <><EyeOff size={16} aria-hidden="true" /> Unpublish</> : <><Eye size={16} aria-hidden="true" /> Publish to players</>}
+                        </Btn>
+                      )}
+                      {ms.length > 0 && !st.published && (
                         <Btn variant="danger" className="h-11 px-4 text-sm" onClick={() => clear(st)} aria-label={`Clear matches of ${st.name}`}>
                           <Trash2 size={16} aria-hidden="true" /> Clear
                         </Btn>

@@ -81,7 +81,7 @@ const mapTournament = (r) => ({
   regOpen: r.reg_open, createdAt: r.created_at,
 });
 const mapCategory = (r) => ({ id: r.id, tournamentId: r.tournament_id, sport: r.sport, name: r.name, gender: r.gender, format: r.format, minAge: r.min_age, maxAge: r.max_age, fee: r.fee });
-const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11 });
+const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11, published: !!r.published });
 const mapMatch = (r) => ({
   id: r.id, categoryId: r.category_id, stageId: r.stage_id, groupNo: r.group_no, scheduledAt: r.scheduled_at,
   round: r.round, roundLabel: r.round_label, seq: r.seq,
@@ -89,7 +89,7 @@ const mapMatch = (r) => ({
   winnerRegId: r.winner_reg_id, status: r.status, bye: r.bye, note: r.note, games: r.games ?? null, resultType: r.result_type || "played",
 });
 const mapPlayer = (r) => ({ id: r.id, accountId: r.account_id, name: r.name, dob: r.dob, gender: r.gender, society: r.society, relation: r.relation, tshirt: r.tshirt || "", photo: r.photo || "" });
-const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, partnerName: r.partner_name, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at });
+const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, partnerName: r.partner_name, seed: r.seed ?? null, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at });
 const mapAccount = (r) => ({ id: r.id, name: r.name, mobile: r.mobile, username: r.username, sport: r.sport, role: r.role, perms: r.perms || [] });
 
 // Everything the current visitor is allowed to see, as one state patch.
@@ -328,6 +328,8 @@ export async function saveStage({ id, categoryId, name, kind, groups, legs, adva
     p_best_of: bestOf ? Number(bestOf) : null, p_game_points: Number(gamePoints || 11),
   }));
 }
+export const publishStage = (stageId, published) => rpc("publish_stage", { p_stage: stageId, p_published: !!published });
+export const setSeed = (regId, seed) => rpc("set_seed", { p_reg: regId, p_seed: seed === "" || seed == null ? null : Number(seed) });
 export const deleteStage = (id) => rpc("delete_stage", { p_id: id });
 export const moveStage = (id, dir) => rpc("move_stage", { p_id: id, p_dir: dir });
 

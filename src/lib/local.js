@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 import { SPORTS } from "../data/sports.js";
 import {
   ok, fail, isEligible, me, isAdmin, isStaffAccount, canManage, can, PERMS, deriveEntries,
-  stagesOf, standings, stageIsDone, tournamentById, BEST_OF_CHOICES, GAME_POINT_CHOICES, gamesToWin, gameOk, scoreFromGames,
+  stagesOf, standings, stageIsDone, tournamentById, BEST_OF_CHOICES, GAME_POINT_CHOICES, gamesToWin, gameOk, drawOrder, scoreFromGames,
 } from "./core.js";
 
 const KEY = "warje.db.v1";
@@ -36,7 +36,7 @@ const upgrade = (s) => {
   let next = {
     ...s,
     tournaments: s.tournaments || [],
-    stages: s.stages || [],
+    stages: (s.stages || []).map((st) => (st.published === undefined ? { ...st, published: (s.matches || []).some((m) => m.stageId === st.id) } : st)),
     accounts: s.accounts.map((a) => (a.perms ? a : { ...a, perms: a.role === "organiser" ? ALL : [] })),
   };
   // Data saved before tournaments existed: one tournament per sport, one knockout stage per category.
@@ -84,10 +84,18 @@ function load() {
 }
 
 let state = load();
+let view = makeView();
 const listeners = new Set();
+
+// What this visitor may see: players see a stage's matches only once it is published (staff of the sport always see them).
+function makeView() {
+  const stageOk = new Map(state.stages.map((st) => [st.id, st.published || canManage(state, state.categories.find((c) => c.id === st.categoryId)?.sport)]));
+  return state.matches.every((m) => stageOk.get(m.stageId)) ? state : { ...state, matches: state.matches.filter((m) => stageOk.get(m.stageId)) };
+}
 
 function commit(next) {
   state = finalize(next);
+  view = makeView();
   rememberGuest(!!state.guest && !state.session);
   try {
     localStorage.setItem(KEY, JSON.stringify({ ...state, guest: false }));
@@ -97,7 +105,7 @@ function commit(next) {
   listeners.forEach((l) => l());
 }
 
-export const getState = () => state;
+export const getState = () => view;
 const subscribe = (l) => {
   listeners.add(l);
   return () => listeners.delete(l);
@@ -406,7 +414,7 @@ export async function saveStage({ id, categoryId, name, kind, groups, legs, adva
   if (!GAME_POINT_CHOICES.includes(gp)) return fail("Choose 11, 15 or 21 points per game.");
   if (!id) {
     const seq = Math.max(0, ...stagesOf(state, categoryId).map((s) => s.seq)) + 1;
-    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp };
+    const st = { id: uid(), categoryId, seq, name, kind, groups: g, legs: l, advance: adv, bestOf: bo, gamePoints: gp, published: false };
     commit({ ...state, stages: [...state.stages, st] });
     return ok({ id: st.id });
   }
@@ -524,22 +532,23 @@ export async function generateStage(stageId) {
     if (mine.length) return fail("This stage already has its matches.");
     const prev = stagesOf(state, st.categoryId).filter((x) => x.seq < st.seq).pop();
     if (!prev) {
-      ids = shuffle(state.registrations.filter((r) => r.categoryId === st.categoryId).map((r) => r.id));
+      ids = drawOrder(state, st.categoryId, st.kind, shuffle);
     } else {
       if (!hasMatches(prev.id)) return fail(`Make the matches of "${prev.name}" first.`);
       if (!stageIsDone(state, prev.id)) return fail(`Finish every match in "${prev.name}" first.`);
       if (prev.kind === "knockout" || prev.advance < 1) return fail(`"${prev.name}" does not send players to the next stage. Set how many advance in its settings.`);
       ids = shuffle(standings(state, prev.id).flatMap((t) => t.rows.filter((r) => r.rank <= prev.advance).map((r) => r.regId)));
     }
-    if (ids.length < 2) return fail("At least 2 entries are needed to make this stage.");
+    if (ids.filter(Boolean).length < 2) return fail("At least 2 entries are needed to make this stage.");
   }
-  const n = ids.length;
+  const n = ids.filter(Boolean).length;
   const made = [];
   if (st.kind === "knockout") {
     const label = roundLabel(n, round);
-    for (let k = 0; k < Math.ceil(n / 2); k++) {
+    for (let k = 0; k < Math.ceil(ids.length / 2); k++) {
       const a = ids[2 * k];
       const b = ids[2 * k + 1] ?? null;
+      if (!a) continue;   // an empty bracket slot (seeded draw)
       made.push({ id: uid(), ...matchBase(st.categoryId, stageId), round, roundLabel: label, seq: k, p1RegId: a, p2RegId: b, winnerRegId: b ? null : a, status: b ? "scheduled" : "done", bye: !b });
     }
   } else {
@@ -592,6 +601,7 @@ export async function saveMatch({ id, stageId, p1RegId, p2RegId, label, round, s
     return ok({ id: m.id });
   }
   const changed = old.p1RegId !== p1 || old.p2RegId !== p2;
+  if (st.published && changed) return fail("This draw is published and locked. Unpublish it before changing the players.");
   if (old.status === "done" && changed) return fail("This match already has a result. Clear the result before changing the players.");
   if (old.bye && changed) return fail("A bye cannot be changed. Delete it instead.");
   commit({ ...state, matches: state.matches.map((m) => (m.id === id ? { ...m, p1RegId: p1, p2RegId: p2, scheduledAt: when, roundLabel: (label || "").trim() || m.roundLabel, round: r } : m)) });
@@ -605,6 +615,7 @@ export async function deleteMatch(id) {
   const e = need(categorySport(m.categoryId), "draws");
   if (e) return e;
   if (laterStageHasMatches(st)) return fail("A later stage already has matches. Clear it first.");
+  if (st.published) return fail("This draw is published and locked. Unpublish it before deleting a match.");
   commit({ ...state, matches: state.matches.filter((x) => x.id !== id) });
   return ok();
 }
@@ -698,7 +709,33 @@ export async function clearStage(stageId) {
   if (!st) return fail("Stage not found.");
   const e = need(categorySport(st.categoryId), "draws");
   if (e) return e;
-  const ids = stagesOf(state, st.categoryId).filter((x) => x.seq >= st.seq).map((x) => x.id);
+  const later = stagesOf(state, st.categoryId).filter((x) => x.seq >= st.seq);
+  const ids = later.map((x) => x.id);
+  if (later.some((x) => x.published && hasMatches(x.id))) return fail("This draw is published and locked. Unpublish it before clearing.");
   commit({ ...state, matches: state.matches.filter((m) => !ids.includes(m.stageId)) });
+  return ok();
+}
+
+// ---------- publish, lock and seeds ----------
+export async function publishStage(stageId, published) {
+  const st = stageById(stageId);
+  if (!st) return fail("Stage not found.");
+  const e = need(categorySport(st.categoryId), "draws");
+  if (e) return e;
+  if (published && !hasMatches(stageId)) return fail("Make the matches before publishing.");
+  commit({ ...state, stages: state.stages.map((x) => (x.id === stageId ? { ...x, published: !!published } : x)) });
+  return ok();
+}
+
+export async function setSeed(regId, seed) {
+  const r = state.registrations.find((x) => x.id === regId);
+  if (!r) return fail("Entry not found.");
+  const e = need(categorySport(r.categoryId), "draws");
+  if (e) return e;
+  const v = seed === "" || seed == null ? null : Number(seed);
+  if (v !== null && (!Number.isInteger(v) || v < 1 || v > 999)) return fail("A seed is a number from 1 to 999.");
+  if (state.matches.some((m) => m.categoryId === r.categoryId)) return fail("The draw has started. Seeds can no longer change.");
+  if (v !== null && state.registrations.some((x) => x.categoryId === r.categoryId && x.seed === v && x.id !== regId)) return fail(`Seed ${v} is already given to another entry.`);
+  commit({ ...state, registrations: state.registrations.map((x) => (x.id === regId ? { ...x, seed: v } : x)) });
   return ok();
 }
