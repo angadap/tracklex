@@ -17,13 +17,13 @@ with sync_playwright() as p:
     pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
     pg.goto(B+"/admin/tournaments"); pg.get_by_text("Warje Olympics 2026").first.click(); pg.get_by_text("Open · Men singles").click(); pg.wait_for_timeout(300)
     def play_all():
-        while pg.get_by_text("To be played").count():
-            pg.get_by_text("To be played").first.click(); sh=pg.get_by_role("dialog")
+        while pg.get_by_text("Score",exact=True).count():
+            pg.get_by_text("Score",exact=True).first.click(); sh=pg.get_by_role("dialog")
             ins=sh.locator("input[inputmode=numeric]"); n=ins.count(); ins.nth(n-2).fill("2"); ins.nth(n-1).fill("0")
             sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(150)
             if pg.get_by_role("dialog").count(): print("DIALOG STILL OPEN:", pg.get_by_role("dialog").inner_text()[:900]); raise SystemExit(1)
     # Swiss
-    pg.get_by_role("button",name="Edit Knockout").click(); sh=pg.get_by_role("dialog")
+    pg.get_by_role("button",name="More formats").click(); sh=pg.get_by_role("dialog")
     chk("Swiss and Double elimination are offered", sh.get_by_text("Swiss",exact=True).count()>0 and sh.get_by_text("Double elimination",exact=True).count()>0)
     chk("knockout offers a third-place match", sh.get_by_text("Add a third-place match between the semi-final losers").count()==1)
     sh.get_by_text("Double elimination",exact=True).click()
@@ -36,13 +36,12 @@ with sync_playwright() as p:
     sh.get_by_role("button",name="Save stage").click(); pg.wait_for_timeout(300)
     chk("summary says Swiss · 2 rounds", pg.get_by_text("Swiss · 2 rounds").count()>0)
     pg.get_by_role("button",name="Make matches").first.click(); pg.wait_for_timeout(300)
-    chk("round 1 made (4 matches)", pg.get_by_text("To be played").count()==4)
+    chk("round 1 made (4 matches)", pg.get_by_text("Score",exact=True).count()==4)
     play_all()
     pg.get_by_role("button",name="Make next round").first.click(); pg.wait_for_timeout(300)
-    chk("round 2 made (4 matches)", pg.get_by_text("To be played").count()==4)
+    chk("round 2 made (4 matches)", pg.get_by_text("Score",exact=True).count()==4)
     play_all()
-    pg.get_by_role("button",name="Make next round").first.click(); pg.wait_for_timeout(300)
-    chk("a third round is refused with a message", pg.get_by_text("All 2 Swiss rounds are made.").count()>0)
+    chk("no third round is offered once all Swiss rounds are played", pg.get_by_role("button",name="Make next round").count()==0 and pg.get_by_text("This round is finished").count()==0)
     chk("Swiss table is shown", pg.get_by_text("Games").count()>0)
     pg.screenshot(path=S+"/f_swiss.png",full_page=True)
     chk("no console errors", not errs)

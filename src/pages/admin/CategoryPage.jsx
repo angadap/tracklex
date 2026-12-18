@@ -1,13 +1,32 @@
 import { useState } from "react";
 import { useParams, Navigate } from "react-router-dom";
-import { Plus, Shuffle, ChevronUp, ChevronDown, Pencil, Trash2, CalendarPlus, Eye, EyeOff, Lock } from "lucide-react";
+import { Plus, Pencil, Trash2, CalendarPlus, Eye, EyeOff, Lock, MoreHorizontal, Shuffle, ArrowUp, ArrowDown, LayoutGrid, Play } from "lucide-react";
 import {
-  useDb, can, categoryLabel, tournamentById, stagesOf, stageMatches, stageSummary, entryCount, STAGE_KINDS, kindLabel,
-  BEST_OF_CHOICES, GAME_POINT_CHOICES, TIE_FORMATS, tieRubbers, rubbersOf, teamMembersOf, saveTeam, deleteTeam, saveRubber, scoreFromGames, publishStage, setSeed, saveStage, deleteStage, moveStage, generateStage, clearStage, saveMatch, deleteMatch, setSchedule, saveScore, clearScore, entryName,
+  useDb, can, categoryLabel, tournamentById, stagesOf, stageMatches, stageSummary, entryCount, STAGE_KINDS,
+  BEST_OF_CHOICES, GAME_POINT_CHOICES, TIE_FORMATS, tieRubbers, rubbersOf, teamMembersOf, saveTeam, deleteTeam, saveRubber, scoreFromGames, publishStage, saveStage, deleteStage, moveStage, generateStage, clearStage, saveMatch, deleteMatch, setSchedule, saveScore, clearScore, entryName,
+  stageState, isFreshCategory, groupPlan, champion,
 } from "../../lib/db.js";
-import { TopBar, Page, Btn, Card, Chip, Empty, Sheet, Field, ErrorText, SectionTitle, inputCls } from "../../components/ui.jsx";
-import { StandingsTable, MatchesByRound } from "../../components/CategoryResults.jsx";
+import { TopBar, Page, Btn, Chip, Empty, Sheet, Field, ErrorText, SectionTitle, inputCls } from "../../components/ui.jsx";
 import ManualDraw from "../../components/ManualDraw.jsx";
+import StageTrail from "../../components/match/StageTrail.jsx";
+import SetupPicker from "../../components/match/SetupPicker.jsx";
+import MatchList from "../../components/match/MatchList.jsx";
+import Rankings from "../../components/match/Rankings.jsx";
+
+// One row of the Options sheet.
+function Opt({ Icon, label, note, onClick, danger, ...rest }) {
+  return (
+    <li>
+      <button type="button" onClick={onClick} {...rest} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-left ${danger ? "bg-[#3a1620] text-[#ff8a9b]" : "bg-surface-2"}`}>
+        <Icon size={18} aria-hidden="true" className="shrink-0" />
+        <span className="min-w-0">
+          <span className="block text-sm font-bold">{label}</span>
+          {note && <span className="block text-[13px] opacity-70">{note}</span>}
+        </span>
+      </button>
+    </li>
+  );
+}
 
 const toLocal = (iso) => {
   if (!iso) return "";
@@ -30,6 +49,10 @@ export default function CategoryPage() {
   const [handError, setHandError] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [selId, setSelId] = useState(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [forceSetup, setForceSetup] = useState(false);
+  const [skipSetup, setSkipSetup] = useState(false);
   if (!cat) return <Navigate to="/admin/tournaments" replace />;
 
   const sport = cat.sport;
@@ -67,22 +90,29 @@ export default function CategoryPage() {
     if (confirm(`Clear all matches and results in "${st.name}"?${extra}`)) await run(clearStage(st.id));
   }
 
-  // ---- quick setup: pick a format, matches are made straight away
-  async function quick(kind) {
+  // ---- setup: the chosen format turns into stages and the matches are made straight away.
+  // The setup is only offered while no stage has matches, so any stage already there (the empty default Knockout) is reused.
+  async function build(cfg) {
     setNote("");
-    const mk = async (f) => { const r = await saveStage({ categoryId: cat.id, groups: 1, legs: 1, advance: 0, bestOf: null, gamePoints: 11, tieFormat: isTeam ? "bo3" : null, rounds: 3, thirdPlace: false, ...f }); if (!r.ok) setNote(r.error); return r; };
-    let first;
-    if (kind === "knockout") first = await mk({ name: "Knockout", kind: "knockout" });
-    else if (kind === "rr") first = await mk({ name: "Round robin", kind: "round_robin" });
-    else if (kind === "groups") {
-      first = await mk({ name: "Group stage", kind: "round_robin", groups: n >= 8 ? 4 : 2, advance: 2 });
-      if (first.ok) await mk({ name: "Knockout", kind: "knockout" });
-    } else if (kind === "hand") {
-      first = await mk({ name: "Knockout", kind: "knockout" });
-      if (first.ok) { setHandStage({ id: first.id }); setHandError(""); }
-      return;
+    const base = { categoryId: cat.id, groups: 1, legs: 1, advance: 0, bestOf: cfg.bestOf ?? null, gamePoints: 11, tieFormat: isTeam ? "bo3" : null, rounds: 3, thirdPlace: false };
+    const wanted =
+      cfg.kind === "rr" ? [{ name: "Round robin", kind: "round_robin" }]
+      : cfg.kind === "groups" ? [{ name: "Group stage", kind: "round_robin", groups: groupPlan(n, cfg.size).groups, advance: cfg.advance }, ...(cfg.thenKnockout ? [{ name: "Knockout", kind: "knockout" }] : [])]
+      : [{ name: "Knockout", kind: "knockout" }];
+    const ids = [];
+    for (let i = 0; i < wanted.length; i++) {
+      const r = await saveStage({ ...base, ...wanted[i], id: stages[i]?.id });
+      if (!r.ok) return r;
+      ids.push(r.id);
     }
-    if (first?.ok) await run(generateStage(first.id));
+    for (const x of stages.slice(wanted.length)) {
+      const r = await deleteStage(x.id);
+      if (!r.ok) return r;
+    }
+    setSelId(ids[0]);
+    setForceSetup(false);
+    if (cfg.kind === "hand") { setHandStage({ id: ids[0] }); setHandError(""); return { ok: true }; }
+    return generateStage(ids[0]);
   }
   async function saveHand(pairs) {
     setHandError("");
@@ -192,6 +222,44 @@ export default function CategoryPage() {
     return scoreFromGames(g, { bestOf: bo, gamePoints: stageOfMatch.gamePoints || 11 });
   }
 
+  // ---- what the screen shows
+  const states = Object.fromEntries(stages.map((x) => [x.id, stageState(db, x)]));
+  const noMatches = stages.every((x) => states[x.id] === "empty");
+  const showSetup = mayEdit && mayDraw && noMatches && (!skipSetup || stages.length === 0) && (isFreshCategory(db, cat.id) || forceSetup);
+  const active = stages.find((x) => x.id === selId) || stages.find((x) => states[x.id] !== "finished") || stages[stages.length - 1] || null;
+  const ai = active ? stages.indexOf(active) : -1;
+  const ams = active ? stageMatches(db, active.id) : [];
+  const aState = active ? states[active.id] : null;
+  const real = ams.filter((m) => !m.bye);
+  const playedN = real.filter((m) => m.status === "done").length;
+  const prev = ai > 0 ? stages[ai - 1] : null;
+  const next = ai >= 0 ? stages[ai + 1] : null;
+  const goHand = () => { setHandStage({ id: active.id }); setHandError(""); };
+  const groupHint = (g) => {
+    g = Number(g);
+    if (!Number.isInteger(g) || g < 1 || n < 2 * g) return "Players are split evenly.";
+    return `${n} ${isTeam ? "teams" : "players"}: ${Array.from({ length: g }, (_, i) => Math.floor(n / g) + (i < n % g ? 1 : 0)).join(", ")} per group.`;
+  };
+
+  // the one thing to do next in this stage
+  let step = null;
+  if (active && mayDraw) {
+    if (aState === "empty") {
+      if (prev && states[prev.id] !== "finished") step = { title: `Waiting for ${prev.name}`, sub: "Finish every match there first." };
+      else if (active.kind === "custom") step = { title: "Add the matches", sub: "This stage is made by hand, one match at a time.", primary: { label: "Add match slot", Icon: CalendarPlus, run: () => newMatch(active) } };
+      else step = { title: "Ready to make the matches", sub: `${n} ${isTeam ? "teams" : "players"} · ${stageSummary(active)}`, primary: { label: "Make matches", Icon: Shuffle, run: () => run(generateStage(active.id)) }, hand: n >= 2 && active.kind !== "round_robin" };
+    } else if (aState === "playing" && !active.published) {
+      step = { title: "Show the draw to players", sub: "Players cannot see these matches yet. Once published, the draw is locked.", primary: { label: "Publish to players", Icon: Eye, run: () => run(publishStage(active.id, true)) } };
+    } else if (aState === "between") {
+      step = { title: "This round is finished", sub: "Everyone has played. Make the next round.", primary: { label: "Make next round", Icon: Shuffle, run: () => run(generateStage(active.id)) } };
+    } else if (aState === "finished" && next) {
+      step = states[next.id] === "empty"
+        ? { title: `${next.name} is next`, sub: active.advance ? `The top ${active.advance} of each group go through.` : "", primary: { label: `Start ${next.name}`, Icon: Play, run: async () => { const r = await run(generateStage(next.id)); if (r.ok) setSelId(next.id); } } }
+        : { title: `${next.name} is under way`, primary: { label: `Go to ${next.name}`, Icon: Play, run: () => setSelId(next.id) } };
+    }
+  }
+  const closeThen = (f) => () => { setOptionsOpen(false); f(); };
+
   return (
     <>
       <TopBar title={categoryLabel(cat)} back={`/admin/tournaments/${cat.tournamentId}`} backLabel={t?.name || "Tournament"} sub={`Ages ${cat.minAge}–${cat.maxAge} · ${n} ${n === 1 ? "entry" : "entries"}`} />
@@ -217,121 +285,83 @@ export default function CategoryPage() {
             {mayEntries && !db.matches.some((m) => m.categoryId === cat.id) && <Btn variant="soft" className="mt-3 w-full" onClick={() => openTeam(null)}><Plus size={18} aria-hidden="true" /> Add team</Btn>}
           </section>
         )}
-        {mayDraw && n >= 2 && !db.matches.some((m) => m.categoryId === cat.id) && (
-          <section className="mb-6">
-            <SectionTitle>Seeds</SectionTitle>
-            <p className="-mt-2 mb-3 text-sm text-soft">Optional. Seed 1 is the strongest. Seeds are kept apart in the draw, and byes go to the top seeds. Players of the same society are kept apart in round 1 where possible.</p>
-            <ul className="space-y-1.5">
-              {entries.map((x) => {
-                const r = db.registrations.find((g) => g.id === x.id);
-                return (
-                  <li key={x.id} className="flex items-center gap-3 rounded-xl bg-surface px-4 py-2">
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold">{x.name}</span>
-                    <div className="w-20 shrink-0"><input aria-label={`Seed for ${x.name}`} className={`${inputCls} !h-10 text-center`} inputMode="numeric" placeholder="None" defaultValue={r?.seed ?? ""}
-                      onBlur={async (e) => { if (String(e.target.value) !== String(r?.seed ?? "")) { const res = await run(setSeed(x.id, e.target.value)); if (!res.ok) e.target.value = r?.seed ?? ""; } }} /></div>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
-        <SectionTitle>Rounds</SectionTitle>
-        <p className="-mt-2 mb-3 text-sm text-soft">
-          A category runs through its stages in order. For example, a round robin in groups where the top 2 advance, then a knockout.
-        </p>
         {note && <div className="mb-3"><ErrorText>{note}</ErrorText></div>}
-        {stages.length === 0 && (
-          <div className="mb-4 rounded-2xl border border-dashed border-hair p-4">
-            <p className="font-bold">How should this category be played?</p>
-            {n < 2 ? <p className="mt-1 text-sm text-soft">At least 2 entries are needed. Entries appear here when players register{isTeam ? ", or add teams above" : ""}.</p> : (
-              <>
-                <p className="mt-1 text-sm text-soft">Pick one. Matches are made straight away, and you can still change things after.</p>
-                {mayEdit && mayDraw && (
-                  <div className="mt-3 grid gap-2">
-                    <Btn className="w-full" onClick={() => quick("knockout")}><Shuffle size={16} aria-hidden="true" /> Knockout, random draw</Btn>
-                    <Btn variant="soft" className="w-full" onClick={() => quick("hand")}><Pencil size={16} aria-hidden="true" /> Knockout, I pick who plays whom</Btn>
-                    <Btn variant="soft" className="w-full" onClick={() => quick("rr")}>Everyone plays everyone (round robin)</Btn>
-                    {n >= 4 && <Btn variant="soft" className="w-full" onClick={() => quick("groups")}>Groups, then knockout</Btn>}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+
+        {showSetup && <SetupPicker n={n} isTeam={isTeam} onBuild={build} onMore={() => { setSkipSetup(true); setForceSetup(false); setStageForm(stages[0] ? { ...stages[0] } : { ...blankStage, name: "Knockout" }); setError(""); }} />}
+
+        {!showSetup && !active && (
+          <Empty title="Nothing set up yet" action={mayEdit ? <Btn variant="soft" onClick={() => { setStageForm({ ...blankStage, name: "Knockout" }); setError(""); }}><Plus size={18} aria-hidden="true" /> Add stage</Btn> : undefined}>
+            {mayEdit ? "Add a stage to say how this category is played." : "The organiser has not set up the matches yet."}
+          </Empty>
         )}
 
-        <ol className="space-y-5">
-          {stages.map((st, i) => {
-            const ms = stageMatches(db, st.id);
-            const played = ms.filter((m) => m.status === "done" && !m.bye).length;
-            const total = ms.filter((m) => !m.bye).length;
-            return (
-              <li key={st.id}>
-                <Card>
-                  <div className="flex items-start gap-3">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface-2 font-display text-lg font-extrabold italic">{i + 1}</span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-bold">{st.name}</p>
-                      <p className="mt-0.5 text-[13px] text-soft">{stageSummary(st)}</p>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        <Chip tone={ms.length && played === total ? "good" : "neutral"}>{ms.length ? `${played} of ${total} played` : "No matches yet"}</Chip>
-                        {ms.length > 0 && (st.published ? <Chip tone="good"><Lock size={11} className="mr-1 inline" aria-hidden="true" />Published</Chip> : <Chip tone="warn">Draft, hidden from players</Chip>)}
-                      </div>
-                    </div>
-                    {mayEdit && (
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button aria-label="Move earlier" disabled={i === 0} onClick={() => run(moveStage(st.id, -1))} className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 disabled:opacity-30"><ChevronUp size={17} aria-hidden="true" /></button>
-                        <button aria-label="Move later" disabled={i === stages.length - 1} onClick={() => run(moveStage(st.id, 1))} className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 disabled:opacity-30"><ChevronDown size={17} aria-hidden="true" /></button>
-                        <button aria-label={`Edit ${st.name}`} onClick={() => { setStageForm({ ...st }); setError(""); }} className="grid h-9 w-9 place-items-center rounded-full bg-surface-2"><Pencil size={15} aria-hidden="true" /></button>
-                      </div>
-                    )}
-                  </div>
+        {!showSetup && active && (
+          <>
+            <StageTrail db={db} stages={stages} selectedId={active.id} onSelect={setSelId} champion={champion(db, cat.id)} />
 
-                  {mayDraw && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {st.kind !== "custom" && !(st.kind === "round_robin" && ms.length) && (   /* knockout, Swiss and double elimination make one round at a time */
-                        <Btn className="h-11 flex-1 px-4 text-sm" onClick={() => run(generateStage(st.id))}>
-                          <Shuffle size={16} aria-hidden="true" /> {ms.length ? "Make next round" : "Make matches"}
-                        </Btn>
-                      )}
-                      {ms.length === 0 && n >= 2 && st.kind !== "round_robin" && (
-                        <Btn variant="soft" className="h-11 flex-1 px-4 text-sm" onClick={() => { setHandStage({ id: st.id }); setHandError(""); }}>
-                          <Pencil size={16} aria-hidden="true" /> Pick players by hand
-                        </Btn>
-                      )}
-                      <Btn variant="soft" className="h-11 flex-1 px-4 text-sm" onClick={() => newMatch(st)}>
-                        <CalendarPlus size={16} aria-hidden="true" /> Add match slot
-                      </Btn>
-                      {ms.length > 0 && (
-                        <Btn variant={st.published ? "soft" : "primary"} className="h-11 flex-1 px-4 text-sm" onClick={() => run(publishStage(st.id, !st.published))}>
-                          {st.published ? <><EyeOff size={16} aria-hidden="true" /> Unpublish</> : <><Eye size={16} aria-hidden="true" /> Publish to players</>}
-                        </Btn>
-                      )}
-                      {ms.length > 0 && !st.published && (
-                        <Btn variant="danger" className="h-11 px-4 text-sm" onClick={() => clear(st)} aria-label={`Clear matches of ${st.name}`}>
-                          <Trash2 size={16} aria-hidden="true" /> Clear
-                        </Btn>
-                      )}
-                    </div>
-                  )}
-                </Card>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display text-3xl font-extrabold italic uppercase leading-none">{active.name}</h2>
+                <p className="mt-1.5 text-[13px] text-soft">{stageSummary(active)}</p>
+              </div>
+              {(mayEdit || mayDraw) && (
+                <button type="button" onClick={() => setOptionsOpen(true)} className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-4 text-sm font-bold">
+                  <MoreHorizontal size={16} aria-hidden="true" /> Options
+                </button>
+              )}
+            </div>
 
-                {ms.length > 0 && (
-                  <div className="mt-3">
-                    {st.kind !== "knockout" && st.kind !== "double_elim" && <StandingsTable db={db} stage={st} />}
-                    <MatchesByRound db={db} matches={ms} onPick={mayDraw || mayScore ? openMatch : undefined} />
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+            <div className="mt-3">
+              {real.length > 0 && (
+                <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-label="Matches played" aria-valuemin={0} aria-valuemax={real.length} aria-valuenow={playedN}>
+                  <div className="h-full rounded-full bg-white" style={{ width: `${Math.round((playedN / real.length) * 100)}%` }} />
+                </div>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                <Chip tone={ams.length && playedN === real.length ? "good" : "neutral"}>{ams.length ? `${playedN} of ${real.length} played` : "No matches yet"}</Chip>
+                {ams.length > 0 && (active.published ? <Chip tone="good"><Lock size={11} className="mr-1 inline" aria-hidden="true" />Published</Chip> : <Chip tone="warn">Draft, hidden from players</Chip>)}
+              </div>
+            </div>
 
-        {mayEdit && (
-          <Btn variant="soft" className="mt-5 w-full" onClick={() => { setStageForm({ ...blankStage, name: stages.length ? `Stage ${stages.length + 1}` : "Knockout" }); setError(""); }}>
-            <Plus size={18} aria-hidden="true" /> Add stage
-          </Btn>
+            {step && (
+              <div className="mt-5 rounded-2xl bg-surface p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-muted">Next step</p>
+                <p className="mt-1 text-lg font-bold leading-snug">{step.title}</p>
+                {step.sub && <p className="mt-1 text-sm text-soft">{step.sub}</p>}
+                {step.primary && <Btn className="mt-3 w-full" onClick={step.primary.run}><step.primary.Icon size={16} aria-hidden="true" /> {step.primary.label}</Btn>}
+                {step.hand && <Btn variant="soft" className="mt-2 w-full" onClick={goHand}><Pencil size={16} aria-hidden="true" /> Pick players by hand</Btn>}
+              </div>
+            )}
+
+            {ams.length > 0 && (
+              <section>
+                <SectionTitle>Matches</SectionTitle>
+                {mayScore && aState === "playing" && <p className="-mt-1 mb-3 text-[13px] text-soft">Tap a match to enter its score.</p>}
+                <MatchList key={active.id} db={db} stage={active} matches={ams} onPick={mayDraw || mayScore ? openMatch : undefined} />
+              </section>
+            )}
+
+            <Rankings db={db} categoryId={cat.id} />
+          </>
         )}
       </Page>
+
+      {/* ---- stage options: everything that is not the next step ---- */}
+      <Sheet open={optionsOpen && !!active} onClose={() => setOptionsOpen(false)} title="Options">
+        {active && (
+          <ul className="space-y-2">
+            {mayEdit && <Opt Icon={Pencil} label="Edit stage" note="Name, format, scoring, who advances" onClick={closeThen(() => { setStageForm({ ...active }); setError(""); })} />}
+            {mayDraw && <Opt Icon={CalendarPlus} label="Add match slot" note="One extra match, any players, any time" onClick={closeThen(() => newMatch(active))} />}
+            {mayDraw && aState === "empty" && n >= 2 && active.kind !== "round_robin" && <Opt Icon={Pencil} label="Pick players by hand" note="Drag players into matches yourself" onClick={closeThen(goHand)} />}
+            {mayDraw && ams.length > 0 && active.published && <Opt Icon={EyeOff} label="Unpublish" note="Hide these matches from players and unlock the draw" onClick={closeThen(() => run(publishStage(active.id, false)))} />}
+            {mayEdit && ai > 0 && <Opt Icon={ArrowUp} label="Move earlier" onClick={closeThen(() => run(moveStage(active.id, -1)))} />}
+            {mayEdit && ai < stages.length - 1 && <Opt Icon={ArrowDown} label="Move later" onClick={closeThen(() => run(moveStage(active.id, 1)))} />}
+            {mayEdit && <Opt Icon={Plus} label="Add another stage" note="For example a knockout after the groups" onClick={closeThen(() => { setStageForm({ ...blankStage, name: stages.length ? `Stage ${stages.length + 1}` : "Knockout" }); setError(""); })} />}
+            {mayEdit && mayDraw && noMatches && <Opt Icon={LayoutGrid} label="Choose how it is played" note="Go back to the format choices" onClick={closeThen(() => { setSkipSetup(false); setForceSetup(true); })} />}
+            {mayDraw && ams.length > 0 && !active.published && <Opt danger Icon={Trash2} label="Clear all matches" aria-label={`Clear matches of ${active.name}`} onClick={closeThen(() => clear(active))} />}
+          </ul>
+        )}
+      </Sheet>
 
       <Sheet open={!!handStage} onClose={() => setHandStage(null)} title="Pick players by hand">
         {handStage && <ManualDraw entries={entries} onSave={saveHand} error={handError} />}
@@ -374,7 +404,7 @@ export default function CategoryPage() {
             </fieldset>
             {stageForm.kind === "round_robin" && (
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Groups" hint="Players are split evenly."><input className={inputCls} inputMode="numeric" value={stageForm.groups} onChange={(e) => setStageForm({ ...stageForm, groups: e.target.value })} /></Field>
+                <Field label="Groups" hint={groupHint(stageForm.groups)}><input className={inputCls} inputMode="numeric" value={stageForm.groups} onChange={(e) => setStageForm({ ...stageForm, groups: e.target.value })} /></Field>
                 <Field label="Each pair plays">
                   <select className={inputCls} value={stageForm.legs} onChange={(e) => setStageForm({ ...stageForm, legs: Number(e.target.value) })}>
                     <option value={1}>Once</option><option value={2}>Twice</option>

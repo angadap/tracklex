@@ -15,14 +15,12 @@ with sync_playwright() as p:
     pg.goto(B+"/staff"); pg.locator('input').nth(0).fill("admin"); pg.locator('input[type=password]').fill("admin123")
     pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
     pg.goto(B+"/admin/tournaments"); pg.get_by_text("Warje Olympics 2026").first.click(); pg.get_by_text("Open · Men singles").click(); pg.wait_for_timeout(300)
-    # seed rows show the player's name next to a small box
-    chk("seed row shows the player name", pg.get_by_text("Player 0",exact=True).count()>0)
-    pg.screenshot(path=S+"/m_seeds.png",full_page=True)
     # no stages: remove the default one to see the quick setup
-    pg.get_by_label("Edit Knockout").first.click(); pg.get_by_role("button",name="Delete stage").click(); pg.wait_for_timeout(300)
+    pg.get_by_role("button",name="More formats").click(); pg.get_by_role("button",name="Delete stage").click(); pg.wait_for_timeout(300)
     chk("quick setup offered when no stages", pg.get_by_text("How should this category be played?").count()==1)
     pg.screenshot(path=S+"/m_quick.png",full_page=True)
-    pg.get_by_role("button",name="Knockout, I pick who plays whom").click(); pg.wait_for_timeout(400)
+    pg.get_by_role("button",name="Pick by hand").click(); pg.wait_for_timeout(300)
+    pg.get_by_role("dialog").get_by_role("button",name="Choose players").click(); pg.wait_for_timeout(400)
     chk("hand draw sheet opens with players", pg.get_by_text("Players not placed (8)").count()==1)
     # drag Player 0 onto first slot with the mouse
     chip=pg.get_by_role("button",name="Player 0",exact=True).first

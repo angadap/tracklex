@@ -388,3 +388,69 @@ export const tieRubbers = (key) => TIE_FORMATS.find((f) => f.key === key)?.rubbe
 export const tieNeed = (key) => Math.ceil(tieRubbers(key).length / 2);
 export const rubbersOf = (s, matchId) => (s.rubbers || []).filter((r) => r.matchId === matchId).sort((a, b) => a.seq - b.seq);
 export const teamMembersOf = (s, teamId) => (s.teamMembers || []).filter((x) => x.teamId === teamId).map((x) => x.name);
+
+
+// ---------- groups ----------
+// `n` entries split into groups of about `size`: how many groups and how big each one is (sizes differ by at most 1,
+// bigger groups first, exactly as generateStage fills them). Every group has at least 2 players.
+export function groupPlan(n, size) {
+  const sz = Math.max(2, Math.floor(Number(size) || 2));
+  const groups = Math.max(1, Math.min(Math.ceil(n / sz), Math.floor(n / 2)));
+  const base = Math.floor(n / groups);
+  const extra = n % groups;
+  return { groups, sizes: Array.from({ length: groups }, (_, i) => base + (i < extra ? 1 : 0)) };
+}
+// Most players that can advance from every group: the smallest group must still lose someone.
+export const maxAdvance = (sizes) => Math.max(1, Math.min(...sizes) - 1);
+// How many players reach the next stage when the top `adv` of each group advance.
+export const qualifierCount = (sizes, adv) => sizes.reduce((t, z) => t + Math.min(adv, z), 0);
+
+
+// ---------- where a stage stands ----------
+// "empty"    no matches yet
+// "playing"  matches are waiting for a result
+// "between"  every match is played and another round can be made (knockout, Swiss, double elimination)
+// "finished" nothing more to play in this stage
+export function stageState(s, st) {
+  const ms = stageMatches(s, st.id);
+  if (!ms.length) return "empty";
+  if (ms.some((m) => !m.bye && m.status !== "done")) return "playing";
+  const top = Math.max(...ms.map((m) => m.round));
+  if (st.kind === "knockout") {
+    const cur = ms.filter((m) => m.round === top && !m.thirdPlace && m.winnerRegId);
+    return cur.length >= 2 ? "between" : "finished";
+  }
+  if (st.kind === "swiss") return top >= (st.rounds || 3) ? "finished" : "between";
+  if (st.kind === "double_elim") { const { w, l } = doubleElimPools(s, st.id); return w.length + l.length <= 1 ? "finished" : "between"; }
+  return "finished";
+}
+
+// A category that has never been set up: no matches yet and only the plain default Knockout stage (or none).
+export function isFreshCategory(s, categoryId) {
+  const stages = stagesOf(s, categoryId);
+  if (stages.some((x) => stageHasMatches(s, x.id))) return false;
+  if (stages.length === 0) return true;
+  const x = stages[0];
+  return stages.length === 1 && x.kind === "knockout" && x.name === "Knockout" && !x.bestOf && !x.thirdPlace && !x.published;
+}
+
+// Final places of a finished knockout: champion, runner-up and third place (the third-place match winner, or both
+// beaten semi-finalists when there is no such match). Empty until the final has been played.
+export function knockoutPlacings(s, stageId) {
+  const ms = stageMatches(s, stageId);
+  const main = ms.filter((m) => !m.thirdPlace);
+  if (!main.length) return [];
+  const top = Math.max(...main.map((m) => m.round));
+  const fin = main.filter((m) => m.round === top);
+  if (fin.length !== 1 || fin[0].status !== "done" || !fin[0].p2RegId) return [];
+  const f = fin[0];
+  const loser = (m) => (m.winnerRegId === m.p1RegId ? m.p2RegId : m.p1RegId);
+  const out = [{ place: 1, regId: f.winnerRegId }, { place: 2, regId: loser(f) }];
+  const tp = ms.find((m) => m.thirdPlace && m.status === "done");
+  if (tp) out.push({ place: 3, regId: tp.winnerRegId });
+  else {
+    const semis = main.filter((m) => m.round === top - 1 && !m.bye && m.status === "done");
+    for (const m of semis) out.push({ place: 3, regId: loser(m), joint: semis.length > 1 });
+  }
+  return out;
+}

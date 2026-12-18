@@ -16,7 +16,7 @@ with sync_playwright() as p:
     pg.locator('input').nth(0).fill("admin"); pg.locator('input[type=password]').fill("admin123")
     pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
     pg.goto(B+"/admin/tournaments"); pg.get_by_text("Warje Olympics 2026").first.click(); pg.get_by_text("Open · Men singles").click(); pg.wait_for_timeout(300)
-    pg.get_by_role("button",name="Edit Knockout").click(); sh=pg.get_by_role("dialog")
+    pg.get_by_role("button",name="More formats").click(); sh=pg.get_by_role("dialog")
     chk("scoring choice is offered", sh.get_by_text("How are scores entered?").count()>0)
     sh.get_by_label("How are scores entered?").select_option("3")
     chk("points per game appears", sh.get_by_label("Points per game").count()>0)
@@ -25,7 +25,7 @@ with sync_playwright() as p:
     chk("summary shows best of 3", pg.get_by_text("Knockout · best of 3, games to 11").count()>0)
     pg.get_by_role("button",name="Make matches").first.click(); pg.wait_for_timeout(400)
     # match 1: played, invalid then valid
-    pg.get_by_text("To be played").first.click(); sh=pg.get_by_role("dialog")
+    pg.get_by_text("Score",exact=True).first.click(); sh=pg.get_by_role("dialog")
     chk("three game rows shown", sh.get_by_text("G1",exact=True).count()==1 and sh.get_by_text("G3",exact=True).count()==1)
     ins=sh.locator("input[inputmode=numeric]")
     n=ins.count()
@@ -41,7 +41,7 @@ with sync_playwright() as p:
     sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(300)
     chk("per-game points shown on the match", pg.get_by_text("11–7, 9–11, 12–10").count()>0)
     # match 2: walkover
-    pg.get_by_text("To be played").first.click(); sh=pg.get_by_role("dialog")
+    pg.get_by_text("Score",exact=True).first.click(); sh=pg.get_by_role("dialog")
     sh.get_by_role("radio",name="Walkover").click()
     sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(200)
     chk("walkover without a winner is refused", sh.get_by_text("Choose who wins the walkover.").count()>0)
@@ -49,7 +49,7 @@ with sync_playwright() as p:
     sh.get_by_role("button",name="Save result").click(); pg.wait_for_timeout(300)
     chk("walkover shown", pg.get_by_text("Walkover").count()>0)
     # match 3: retired
-    pg.get_by_text("To be played").first.click(); sh=pg.get_by_role("dialog")
+    pg.get_by_text("Score",exact=True).first.click(); sh=pg.get_by_role("dialog")
     sh.get_by_role("radio",name="Retired").click()
     ins=sh.locator("input[inputmode=numeric]"); n=ins.count()
     ins.nth(n-6).fill("11"); ins.nth(n-5).fill("4"); ins.nth(n-4).fill("3"); ins.nth(n-3).fill("2")

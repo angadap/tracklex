@@ -23,7 +23,7 @@ export function StandingsTable({ db, stage }) {
             </thead>
             <tbody>
               {t.rows.map((r) => (
-                <tr key={r.regId} className={`border-t border-hair ${stage.advance && r.rank <= stage.advance ? "text-white" : "text-soft"}`}>
+                <tr key={r.regId} className={`border-t ${stage.advance && r.rank === stage.advance + 1 ? "border-dashed border-white/40" : "border-hair"} ${stage.advance && r.rank <= stage.advance ? "text-white" : "text-soft"}`}>
                   <td className="px-4 py-2 font-bold tabular-nums">{r.rank}</td>
                   <td className="max-w-[150px] truncate py-2 font-semibold">{entryName(db, r.regId)}</td>
                   <td className="py-2 text-right tabular-nums">{r.played}</td>
