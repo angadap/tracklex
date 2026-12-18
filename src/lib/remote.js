@@ -36,7 +36,7 @@ const writeGuest = (v) => {
 };
 
 const empty = () => ({
-  accounts: [], players: [], tournaments: [], categories: [], stages: [], registrations: [], matches: [], entries: [], teams: [], teamMembers: [], rubbers: [],
+  accounts: [], players: [], tournaments: [], categories: [], stages: [], registrations: [], matches: [], entries: [], teams: [], teamMembers: [], rubbers: [], deletionRequests: [],
   session: null, guest: false, error: "",
 });
 
@@ -108,10 +108,11 @@ async function loadAll(uid) {
     jobs.push(
       fetchAll(() => sb.from("profiles").select("*").order("created_at").order("id")),
       fetchAll(() => sb.from("players").select("*").order("created_at").order("id")),
-      fetchAll(() => sb.from("registrations").select("*").order("created_at").order("id"))
+      fetchAll(() => sb.from("registrations").select("*").order("created_at").order("id")),
+      fetchAll(() => sb.from("deletion_requests").select("*").is("handled_at", null).order("created_at").order("id"))
     );
   }
-  const [tournaments, categories, stages, matches, entries, teams, teamMembers, rubbers, profiles = [], players = [], regs = []] = await Promise.all(jobs);
+  const [tournaments, categories, stages, matches, entries, teams, teamMembers, rubbers, profiles = [], players = [], regs = [], delReqs = []] = await Promise.all(jobs);
   return {
     tournaments: tournaments.map(mapTournament),
     categories: categories.map(mapCategory),
@@ -124,10 +125,11 @@ async function loadAll(uid) {
     accounts: profiles.map(mapAccount),
     players: players.map(mapPlayer),
     registrations: regs.map(mapReg),
+    deletionRequests: delReqs.map((r) => ({ id: r.id, mobile: r.mobile, name: r.name, note: r.note, createdAt: r.created_at })),
   };
 }
 
-const signedOutPatch = () => ({ session: null, accounts: [], players: [], registrations: [] });
+const signedOutPatch = () => ({ session: null, accounts: [], players: [], registrations: [], deletionRequests: [] });
 
 let refreshing = null;
 let again = false;
@@ -266,6 +268,26 @@ export async function grantOrganiser({ accountId, sport, perms }) {
 
 export async function deleteOrganiser(id) {
   const res = await authCall("delete-organiser", { id });
+  if (res.ok) await refresh();
+  return res;
+}
+
+// A player deletes their own account after confirming the PIN. The server erases the data, then this phone signs out.
+export async function deleteAccount(pin) {
+  if (!/^\d{4,6}$/.test(pin || "")) return fail("Enter your 4 to 6 digit PIN.");
+  const res = await authCall("delete-account", { pin });
+  if (res.ok) await signOut();
+  return res;
+}
+
+// For people who cannot sign in: leaves a request for the admin. Always looks the same, so it does not reveal who is registered.
+export async function requestDeletion({ mobile, name, note }) {
+  if (!/^[6-9]\d{9}$/.test(mobile || "")) return fail("Enter a 10-digit mobile number.");
+  return authCall("request-deletion", { mobile, name: name || "", note: note || "" });
+}
+
+export async function processDeletion({ requestId, accountId, dismiss }) {
+  const res = await authCall("process-deletion", { requestId, accountId, dismiss: !!dismiss });
   if (res.ok) await refresh();
   return res;
 }

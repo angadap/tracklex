@@ -15,6 +15,7 @@ const uid = () =>
   globalThis.crypto?.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 const initial = () => ({
+  deletionRequests: [], // { id, mobile, name, note, createdAt }
   teams: [], // { id, categoryId, name, society, createdAt }  (team categories: each team is also a registration with teamId)
   teamMembers: [], // { id, teamId, name }
   rubbers: [], // { id, matchId, seq, kind, p1Name, p2Name, score1, score2, winner: 1 | 2 }
@@ -461,6 +462,50 @@ export async function moveStage(id, dir) {
   if (!other) return ok();
   if (hasMatches(id) || hasMatches(other.id)) return fail("Clear the matches in both stages before changing their order.");
   commit({ ...state, stages: state.stages.map((s) => (s.id === id ? { ...s, seq: other.seq } : s.id === other.id ? { ...s, seq: st.seq } : s)) });
+  return ok();
+}
+
+// Same rules as the server's erase_account: entries not in any match are deleted; players who are in matches stay, anonymised.
+function eraseAccountData(st, accountId) {
+  const inMatch = (regId) => st.matches.some((m) => [m.p1RegId, m.p2RegId, m.winnerRegId].includes(regId));
+  let regs = st.registrations, players = st.players;
+  for (const pl of st.players.filter((p) => p.accountId === accountId)) {
+    regs = regs.filter((r) => !(r.playerId === pl.id && !inMatch(r.id)));
+    if (regs.some((r) => r.playerId === pl.id)) {
+      regs = regs.map((r) => (r.playerId === pl.id ? { ...r, partnerName: "" } : r));
+      players = players.map((p) => (p.id === pl.id ? { ...p, name: "Deleted player", dob: "2000-01-01", society: "", tshirt: "", photo: "", accountId: null } : p));
+    } else players = players.filter((p) => p.id !== pl.id);
+  }
+  return { ...st, registrations: regs, players, accounts: st.accounts.filter((a) => a.id !== accountId) };
+}
+
+export async function deleteAccount(pin) {
+  const acc = me(state);
+  if (!acc) return fail("Sign in first.");
+  if (acc.role !== "player") return fail("Admin and organiser accounts are removed by the admin.");
+  if (acc.pinHash !== (await hashPin(acc.mobile, pin || ""))) return fail("Your PIN is incorrect.");
+  commit({ ...eraseAccountData(state, acc.id), session: null, guest: false });
+  return ok();
+}
+
+export async function requestDeletion({ mobile, name, note }) {
+  if (!/^[6-9]\d{9}$/.test(mobile || "")) return fail("Enter a 10-digit mobile number.");
+  const r = { id: uid(), mobile, name: (name || "").trim(), note: (note || "").trim(), createdAt: new Date().toISOString() };
+  commit({ ...state, deletionRequests: [...(state.deletionRequests || []), r] });
+  return ok();
+}
+
+export async function processDeletion({ requestId, accountId, dismiss }) {
+  if (!isAdmin(state)) return adminOnly();
+  let id = accountId || null;
+  const req = requestId && (state.deletionRequests || []).find((r) => r.id === requestId);
+  if (requestId && !req) return fail("Request not found.");
+  const rest = (state.deletionRequests || []).filter((r) => r.id !== requestId);
+  if (req && dismiss) { commit({ ...state, deletionRequests: rest }); return ok(); }
+  if (req) id = state.accounts.find((a) => a.role === "player" && a.mobile === req.mobile)?.id || null;
+  if (!id && req) { commit({ ...state, deletionRequests: rest }); return ok({ note: "No account with this mobile number. The request was closed." }); }
+  if (!state.accounts.some((a) => a.id === id && a.role === "player")) return fail("Account not found.");
+  commit({ ...eraseAccountData(state, id), deletionRequests: rest });
   return ok();
 }
 

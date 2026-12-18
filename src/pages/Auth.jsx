@@ -172,6 +172,10 @@ export default function Auth({ initialMode = "login" }) {
             Continue without signing in
           </button>
         )}
+        <p className="text-xs text-muted">
+          <Link to="/privacy" className="underline">Privacy policy</Link>
+          {mode === "login" && <> · <Link to="/delete-account" className="underline">Delete account</Link></>}
+        </p>
       </div>
     </div>
   );

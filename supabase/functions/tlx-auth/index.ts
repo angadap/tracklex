@@ -9,6 +9,9 @@
 //   signup, signin, staff-signin                       anyone
 //   reset-pin, save-organiser, grant-organiser,
 //   delete-organiser, reset-all-data                                     admin only (checked from the caller's login token)
+//   delete-account                                     a player deleting their own account (caller token + PIN)
+//   request-deletion                                   anyone (people who cannot sign in); the admin handles it
+//   process-deletion                                   admin only: deletes a player account, or dismisses a request
 //   change-password                                    admin or organiser, for themselves
 //   bootstrap-admin                                    once, only while no admin exists and the setup code matches
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -282,6 +285,78 @@ async function resetAllData(me: Profile | null) {
   return okRes();
 }
 
+// Removes a player account: personal data is erased (players with matches are kept anonymised, see erase_account) and then the
+// login itself is deleted, which also deletes the profile.
+async function eraseAccount(id: string): Promise<string | null> {
+  const { error } = await db.rpc("erase_account", { p_account: id });
+  if (error) {
+    console.error("erase_account failed", error.message);
+    return "Could not delete the account. Try again.";
+  }
+  const { error: de } = await db.auth.admin.deleteUser(id);
+  if (de) {
+    console.error("deleteUser failed", de.message);
+    return "Could not delete the account. Try again.";
+  }
+  return null;
+}
+
+async function deleteAccount(b: any, me: Profile | null, req: Request) {
+  if (!me) return fail("Sign in first.");
+  if (me.role !== "player" || !me.mobile) return fail("Admin and organiser accounts are removed by the admin.");
+  const pin = String(b.pin ?? "");
+  if (await attempt(`ip:signin:${ipOf(req)}`, 60, 15)) return fail("Too many attempts from this connection. Try again in a few minutes.");
+  const key = `p:${me.mobile}`;
+  const locked = await attempt(key);
+  if (locked) return fail(locked);
+  if (!PIN.test(pin) || !(await sessionFor(playerEmail(me.mobile), await derive("p", me.mobile, pin)))) return fail("Your PIN is incorrect.");
+  const err = await eraseAccount(me.id);
+  if (err) return fail(err);
+  await clearFails(key);
+  return okRes();
+}
+
+// For people who cannot sign in. Always answers the same way, so nobody can find out whether a mobile number is registered.
+async function requestDeletion(b: any, req: Request) {
+  const mobile = String(b.mobile ?? "");
+  const name = String(b.name ?? "").trim().slice(0, 100);
+  const note = String(b.note ?? "").trim().slice(0, 500);
+  if (!MOBILE.test(mobile)) return fail("Enter a 10-digit mobile number.");
+  if (await attempt(`ip:delreq:${ipOf(req)}`, 5, 60)) return fail("Too many requests from this connection. Try again in an hour.");
+  await db.from("deletion_requests").insert({ mobile, name, note });
+  return okRes();
+}
+
+async function processDeletion(b: any, me: Profile | null) {
+  if (me?.role !== "admin") return fail(NOT_ADMIN);
+  const requestId = b.requestId ? String(b.requestId) : null;
+  let accountId = b.accountId ? String(b.accountId) : null;
+  let mobile: string | null = null;
+  if (requestId) {
+    const { data: r } = await db.from("deletion_requests").select("*").eq("id", requestId).maybeSingle();
+    if (!r) return fail("Request not found.");
+    mobile = r.mobile;
+    if (b.dismiss) {
+      await db.from("deletion_requests").update({ handled_at: new Date().toISOString() }).eq("id", requestId);
+      return okRes();
+    }
+    const { data: prof } = await db.from("profiles").select("id").eq("mobile", r.mobile).eq("role", "player").maybeSingle();
+    accountId = prof?.id ?? null;
+    if (!accountId) {
+      await db.from("deletion_requests").update({ handled_at: new Date().toISOString() }).eq("id", requestId);
+      return okRes({ note: "No account with this mobile number. The request was closed." });
+    }
+  }
+  if (!accountId) return fail("Account not found.");
+  const { data: target } = await db.from("profiles").select("id, mobile").eq("id", accountId).eq("role", "player").maybeSingle();
+  if (!target) return fail("Account not found.");
+  const err = await eraseAccount(target.id);
+  if (err) return fail(err);
+  await db.from("login_attempts").delete().eq("key", `p:${target.mobile}`);
+  if (requestId) await db.from("deletion_requests").update({ handled_at: new Date().toISOString() }).eq("id", requestId);
+  return okRes();
+}
+
 // One-time creation of the first admin. Needs the setup code stored by the project owner in app_secrets, and is
 // refused for ever once any admin exists. The code is deleted after use.
 async function bootstrapAdmin(b: any) {
@@ -320,6 +395,9 @@ Deno.serve(async (req) => {
       case "grant-organiser": return await grantOrganiser(b, await caller(req));
       case "change-password": return await changePassword(b, await caller(req));
       case "reset-all-data": return await resetAllData(await caller(req));
+      case "delete-account": return await deleteAccount(b, await caller(req), req);
+      case "request-deletion": return await requestDeletion(b, req);
+      case "process-deletion": return await processDeletion(b, await caller(req));
       case "bootstrap-admin": return await bootstrapAdmin(b);
       default: return fail("Bad request.");
     }

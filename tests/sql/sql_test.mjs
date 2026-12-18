@@ -8,7 +8,7 @@ create schema auth; create table auth.users (id uuid primary key default gen_ran
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 grant usage on schema public to anon, authenticated, service_role; grant usage on schema auth to anon, authenticated, service_role;
 `);
-for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams","0012_swiss_double_third"]) {
+for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams","0012_swiss_double_third","0013_account_deletion"]) {
   try { await db.exec(fs.readFileSync(M+f+".sql","utf8")); console.log("applied", f); }
   catch (e) { console.log("MIGRATION FAILED", f, e.message); process.exit(2); }
 }
@@ -475,5 +475,40 @@ check("auth_attempt not callable by users", !(await as(admin,"select auth_attemp
     await as(orgDraws,"select generate_stage($1)",[no3.st]); await play(no3.st,()=>true); await as(orgDraws,"select generate_stage($1)",[no3.st]);
     check("without the option there is only a final", (await su("select * from matches where stage_id=$1 and round=2",[no3.st])).length===1);
   }
+}
+
+// ---- account deletion (0013)
+{
+  const accA = await uid(), accB = await uid();
+  await su("insert into profiles (id,name,mobile,role) values ($1,'Del A','9123400001','player'),($2,'Del B','9123400002','player')",[accA,accB]);
+  const plA = (await su("insert into players (account_id,name,dob,gender,society,relation,tshirt) values ($1,'Del A','1990-01-01','M','Soc','self','L') returning id",[accA]))[0].id;
+  const plB = (await su("insert into players (account_id,name,dob,gender,relation) values ($1,'Del B','1991-01-01','M','self') returning id",[accB]))[0].id;
+  const plA2 = (await su("insert into players (account_id,name,dob,gender,relation) values ($1,'Del A kid','2015-01-01','M','child') returning id",[accA]))[0].id;
+  const cD = (await as(admin,"select save_category(null,$1,'Del cat','M','singles',0,99,0) as id",[T])).rows[0].id;
+  const cE = (await as(admin,"select save_category(null,$1,'Del cat 2','M','singles',0,99,0) as id",[T])).rows[0].id;
+  const rA = (await as(accA,"select register_entry($1,$2,'') as id",[plA,cD])).rows[0].id;
+  const rB = (await as(accB,"select register_entry($1,$2,'') as id",[plB,cD])).rows[0].id;
+  const rKid = (await as(accA,"select register_entry($1,$2,'') as id",[plA2,cE])).rows[0].id;
+  await su("insert into matches (category_id, stage_id, round, round_label, seq, p1_reg_id, p2_reg_id, status) select $1, id, 1, 'Final', 1, $2, $3, 'scheduled' from stages where category_id=$1 limit 1",[cD,rA,rB]);
+  await expectFail("a player cannot call erase_account", accB, "select erase_account($1)", [accA]);
+  await expectFail("anonymous cannot call erase_account", null, "select erase_account($1)", [accA]);
+  await su("select erase_account($1)",[accA]);
+  const a = (await su("select * from players where id=$1",[plA]))[0];
+  check("player in a match is kept but anonymised", a && a.name==="Deleted player" && a.account_id===null && a.society==="" && a.tshirt==="" && String(a.dob).includes("2000"));
+  check("entry in a match is kept", (await su("select 1 from registrations where id=$1",[rA])).length===1);
+  check("child with no matches is deleted with its entry", (await su("select 1 from players where id=$1",[plA2])).length===0 && (await su("select 1 from registrations where id=$1",[rKid])).length===0);
+  check("other account untouched", (await su("select name from players where id=$1",[plB]))[0].name==="Del B");
+  await su("select erase_account($1)",[accA]);
+  check("erase_account is safe to repeat", (await su("select 1 from players where id=$1",[plA])).length===1);
+  await su("delete from profiles where id=$1",[accA]);
+  check("profile can be deleted afterwards", (await su("select 1 from profiles where id=$1",[accA])).length===0);
+  check("kept player survives profile deletion", (await su("select 1 from players where id=$1",[plA])).length===1);
+  await su("insert into deletion_requests (mobile,name) values ('9123400009','Zed')");
+  const rq = (await su("select id from deletion_requests"))[0].id;
+  check("player cannot read deletion requests", (await as(accB,"select * from deletion_requests")).ok===false || (await as(accB,"select * from deletion_requests")).rows.length===0);
+  check("admin reads deletion requests", (await as(admin,"select * from deletion_requests")).rows.length===1);
+  await expectFail("player cannot dismiss a request", accB, "select dismiss_deletion_request($1)", [rq], /admin/);
+  await expectOk("admin dismisses a request", admin, "select dismiss_deletion_request($1)", [rq]);
+  check("request marked handled", (await su("select handled_at from deletion_requests"))[0].handled_at!==null);
 }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

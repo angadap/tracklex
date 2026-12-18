@@ -184,6 +184,9 @@ export default function Profile() {
         <Btn variant="ghost" className="mt-8 w-full" onClick={leave}>
           <LogOut size={18} aria-hidden="true" /> Sign out
         </Btn>
+        <p className="mt-5 text-center text-xs text-muted">
+          <Link to="/privacy" className="underline">Privacy policy</Link> · <Link to="/delete-account" className="underline">Delete my account</Link>
+        </p>
       </Page>
 
       <Sheet open={!!form} onClose={() => setForm(null)} title={form?.id ? "Edit player" : "Add player"}>

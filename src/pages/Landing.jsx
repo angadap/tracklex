@@ -63,6 +63,10 @@ export default function Landing() {
       </div>
 
       <Scoreboard db={db} />
+
+      <p className="mt-10 text-center text-xs text-muted">
+        <Link to="/privacy" className="underline">Privacy policy</Link> · <Link to="/delete-account" className="underline">Delete account</Link>
+      </p>
     </main>
   );
 }

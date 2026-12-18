@@ -5,6 +5,7 @@ import Landing from "./pages/Landing.jsx";
 import SportPage from "./pages/SportPage.jsx";
 import Register from "./pages/Register.jsx";
 import Auth from "./pages/Auth.jsx";
+import { Privacy, DeleteAccount } from "./pages/Legal.jsx";
 import Profile from "./pages/Profile.jsx";
 import AdminHome from "./pages/admin/AdminHome.jsx";
 import Tournaments from "./pages/admin/Tournaments.jsx";
@@ -20,6 +21,8 @@ import { useDb, me, isAdmin, isStaff, isStaffAccount, can, canManage } from "./l
 // Anyone who runs part of a tournament (setup, draws or scores) can open the tournament screens; each control checks its own permission.
 const SETUP = ["categories", "draws", "scores"];
 const AUTH_PATHS = ["/login", "/signup", "/staff"];
+// Readable by anyone, signed in or not (Google Play requires a public privacy policy and a way to delete the account).
+const PUBLIC_PATHS = ["/privacy", "/delete-account"];
 
 // The app opens on the Tracklex landing page (logo, Sign in, New registration) at "/". Visitors who choose
 // "Continue without signing in" can browse read-only. Any other page needs an account or guest browsing.
@@ -29,7 +32,7 @@ function Gate({ children }) {
   const signedIn = !!me(db);
   const onAuth = AUTH_PATHS.includes(loc.pathname);
   // Staff pages send signed-out visitors to the staff sign-in; everything else goes to the player sign-in.
-  if (!signedIn && !db.guest && !onAuth && loc.pathname !== "/")
+  if (!signedIn && !db.guest && !onAuth && !PUBLIC_PATHS.includes(loc.pathname) && loc.pathname !== "/")
     return <Navigate to={loc.pathname.startsWith("/admin") ? "/staff" : "/login"} state={{ from: loc.pathname }} replace />;
   if (signedIn && onAuth) return <Navigate to={isStaffAccount(db) ? "/admin" : "/"} replace />;
   return children;
@@ -69,6 +72,8 @@ export default function App() {
           <Route path="/login" element={<Auth initialMode="login" />} />
           <Route path="/signup" element={<Auth initialMode="register" />} />
           <Route path="/staff" element={<Auth initialMode="staff" />} />
+          <Route path="/privacy" element={<Privacy />} />
+          <Route path="/delete-account" element={<DeleteAccount />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/admin" element={<StaffOnly><AdminHome /></StaffOnly>} />
           <Route path="/admin/tournaments" element={<StaffOnly need={SETUP}><Tournaments /></StaffOnly>} />
@@ -81,7 +86,7 @@ export default function App() {
           <Route path="*" element={<Placeholder title="Not found" note="Use the tabs below to get back on track." />} />
         </Routes>
       </Gate>
-      {!AUTH_PATHS.includes(loc.pathname) && !welcome && <BottomNav />}
+      {!AUTH_PATHS.includes(loc.pathname) && !welcome && !(PUBLIC_PATHS.includes(loc.pathname) && !me(db) && !db.guest) && <BottomNav />}
     </div>
   );
 }

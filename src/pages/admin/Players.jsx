@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useDb, isAdmin, adminSavePlayer, adminRemovePlayer, sportCategories, categoryFullLabel, ageFor, formatMoney, setPaid, withdraw, resetPin } from "../../lib/db.js";
+import { useDb, isAdmin, adminSavePlayer, adminRemovePlayer, sportCategories, categoryFullLabel, ageFor, formatMoney, setPaid, withdraw, resetPin, processDeletion } from "../../lib/db.js";
 import { Avatar } from "../../components/PlayerPhoto.jsx";
 import { TopBar, Page, Segmented, Card, Chip, Empty, Btn, Sheet, Field, ErrorText, inputCls } from "../../components/ui.jsx";
 
@@ -87,6 +87,28 @@ export default function Players() {
           ) : people.length === 0 ? (
             <Empty title="No player accounts yet">Accounts appear here when people sign up.</Empty>
           ) : (
+            <>
+            {(db.deletionRequests || []).length > 0 && (
+              <section aria-label="Deletion requests" className="mb-4 rounded-2xl border border-hair p-3">
+                <p className="text-sm font-bold">Deletion requests ({db.deletionRequests.length})</p>
+                <p className="mt-1 text-xs text-soft">Confirm with the person first, by phone, then delete.</p>
+                <ul className="mt-3 space-y-2">
+                  {db.deletionRequests.map((r) => (
+                    <li key={r.id} className="rounded-xl bg-surface p-3">
+                      <p className="text-sm font-bold">+91 {r.mobile}{r.name ? ` · ${r.name}` : ""}</p>
+                      {r.note && <p className="mt-0.5 text-[13px] text-soft">{r.note}</p>}
+                      <div className="mt-2 flex gap-2">
+                        <Btn variant="danger" className="h-10 px-4 text-sm" onClick={async () => {
+                          if (!window.confirm("Delete this account and its personal data? This cannot be undone.")) return;
+                          const x = await processDeletion({ requestId: r.id }); setError(x.ok ? "" : x.error);
+                        }}>Delete account</Btn>
+                        <Btn variant="soft" className="h-10 px-4 text-sm" onClick={async () => { const x = await processDeletion({ requestId: r.id, dismiss: true }); setError(x.ok ? "" : x.error); }}>Dismiss</Btn>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <ul className="space-y-2.5">
               {people.map((a) => {
                 const ps = db.players.filter((p) => p.accountId === a.id);
@@ -108,6 +130,7 @@ export default function Players() {
                 );
               })}
             </ul>
+            </>
           )}
         </div>
       </Page>
