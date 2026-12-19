@@ -37,7 +37,7 @@ export default function Landing() {
   const db = useDb();
   return (
     <main className="mx-auto flex min-h-[calc(100vh-7rem)] max-w-md flex-col px-6 pb-10 pt-7">
-      <Logo size="sm" />
+      <Logo size="lg" animate />
 
       <h1 className="mt-9 font-display text-[64px] font-extrabold italic uppercase leading-[0.92]">
         From first serve to final score.

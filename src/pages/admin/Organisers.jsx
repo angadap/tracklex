@@ -22,7 +22,7 @@ function PermPicker({ value, onChange }) {
               type="button"
               aria-pressed={on}
               onClick={() => onChange(p.perms)}
-              className={`rounded-full px-3.5 py-2 text-[13px] font-bold ${on ? "bg-white text-void" : "bg-surface-2 text-soft"}`}
+              className={`rounded-full px-3.5 py-2 text-[13px] font-bold ${on ? "bg-primary text-void" : "bg-surface-2 text-soft"}`}
             >
               {p.name}
             </button>

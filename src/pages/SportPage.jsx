@@ -23,7 +23,7 @@ export default function SportPage() {
       <Link to={tour ? `/sport/${sport.slug}` : "/"} className="inline-flex items-center gap-1.5 px-2 pb-2 pt-7 text-sm font-bold text-soft">
         <ArrowLeft size={18} aria-hidden="true" /> {tour ? "All tournaments" : "All sports"}
       </Link>
-      <header className="rise relative h-[170px] overflow-hidden rounded-[22px] p-5" style={{ background: sport.gradient }}>
+      <header className="rise relative h-[170px] overflow-hidden rounded-[22px] p-5 text-white" style={{ background: sport.gradient }}>
         <Icon className="absolute -right-6 -top-4 h-56 w-56 text-white/25" />
         <div className="absolute bottom-[18px] left-5 right-5">
           <p className="truncate text-[12px] font-bold uppercase tracking-[0.18em] text-white/80">{tour ? tour.name : "Tournaments"}</p>

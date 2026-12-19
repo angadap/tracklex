@@ -66,7 +66,7 @@ export function PhotoPicker({ value, name, onChange }) {
         </div>
       </div>
       <input ref={input} type="file" accept="image/*" onChange={pick} className="sr-only" tabIndex={-1} aria-label="Choose a photo" />
-      {error && <p className="mt-2 text-sm text-[#fca5a5]">{error}</p>}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
     </div>
   );
 }

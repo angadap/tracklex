@@ -17,7 +17,7 @@ import Rankings from "../../components/match/Rankings.jsx";
 function Opt({ Icon, label, note, onClick, danger, ...rest }) {
   return (
     <li>
-      <button type="button" onClick={onClick} {...rest} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-left ${danger ? "bg-[#3a1620] text-[#ff8a9b]" : "bg-surface-2"}`}>
+      <button type="button" onClick={onClick} {...rest} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3.5 text-left ${danger ? "bg-danger-bg text-danger" : "bg-surface-2"}`}>
         <Icon size={18} aria-hidden="true" className="shrink-0" />
         <span className="min-w-0">
           <span className="block text-sm font-bold">{label}</span>
@@ -314,7 +314,7 @@ export default function CategoryPage() {
             <div className="mt-3">
               {real.length > 0 && (
                 <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-label="Matches played" aria-valuemin={0} aria-valuemax={real.length} aria-valuenow={playedN}>
-                  <div className="h-full rounded-full bg-white" style={{ width: `${Math.round((playedN / real.length) * 100)}%` }} />
+                  <div className="h-full rounded-full bg-primary" style={{ width: `${Math.round((playedN / real.length) * 100)}%` }} />
                 </div>
               )}
               <div className="flex flex-wrap gap-1.5">
@@ -391,7 +391,7 @@ export default function CategoryPage() {
               <ul className="space-y-1.5">
                 {STAGE_KINDS.map((k) => (
                   <li key={k.key}>
-                    <label className={`flex items-start gap-3 rounded-xl px-3.5 py-3 ${stageForm.kind === k.key ? "bg-white text-void" : "bg-surface-2"}`}>
+                    <label className={`flex items-start gap-3 rounded-xl px-3.5 py-3 ${stageForm.kind === k.key ? "bg-primary text-void" : "bg-surface-2"}`}>
                       <input type="radio" name="kind" className="mt-1 accent-black" checked={stageForm.kind === k.key} onChange={() => setStageForm({ ...stageForm, kind: k.key })} />
                       <span>
                         <span className="block text-sm font-bold">{k.label}</span>
@@ -491,7 +491,7 @@ export default function CategoryPage() {
                     <div role="radiogroup" aria-label="Result type" className="grid grid-cols-3 gap-1.5 rounded-xl bg-surface-2 p-1">
                       {[["played", "Played"], ["walkover", "Walkover"], ["retired", "Retired"]].filter(([k]) => !(stageOfMatch?.tieFormat && k === "retired")).map(([k, label]) => (
                         <button key={k} type="button" role="radio" aria-checked={matchForm.result === k} onClick={() => setMatchForm({ ...matchForm, result: k, winner: k === "played" ? 0 : matchForm.winner })}
-                          className={`h-10 rounded-lg text-sm font-bold ${matchForm.result === k ? "bg-white text-void" : "text-soft"}`}>{label}</button>
+                          className={`h-10 rounded-lg text-sm font-bold ${matchForm.result === k ? "bg-primary text-void" : "text-soft"}`}>{label}</button>
                       ))}
                     </div>
                     {matchForm.result === "played" && stageOfMatch?.tieFormat && (
@@ -570,7 +570,7 @@ export default function CategoryPage() {
                         <legend className="mb-2 text-sm font-bold">{matchForm.result === "walkover" ? "Who gets the win? (the other did not play)" : "Who wins? (the other player retired)"}</legend>
                         <div className="grid grid-cols-2 gap-2">
                           {[[1, editing.p1RegId], [2, editing.p2RegId]].map(([w, id]) => (
-                            <label key={w} className={`flex items-center gap-2 rounded-xl px-3.5 py-3 text-sm font-bold ${matchForm.winner === w ? "bg-white text-void" : "bg-surface-2"}`}>
+                            <label key={w} className={`flex items-center gap-2 rounded-xl px-3.5 py-3 text-sm font-bold ${matchForm.winner === w ? "bg-primary text-void" : "bg-surface-2"}`}>
                               <input type="radio" name="winner" className="accent-black" checked={matchForm.winner === w} onChange={() => setMatchForm({ ...matchForm, winner: w })} />
                               <span className="truncate">{entryName(db, id)}</span>
                             </label>

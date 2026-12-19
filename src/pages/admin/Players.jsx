@@ -160,7 +160,7 @@ export default function Players() {
       <Sheet open={!!pinFor} onClose={() => setPinFor(null)} title="Reset PIN">
         {pinFor && (
           <form onSubmit={savePin} className="space-y-4">
-            <p className="text-sm text-soft">Set a new PIN for <b className="text-white">{pinFor.name}</b>. Tell them the new PIN in person or by phone.</p>
+            <p className="text-sm text-soft">Set a new PIN for <b className="text-ink">{pinFor.name}</b>. Tell them the new PIN in person or by phone.</p>
             <Field label="New PIN" hint="4 to 6 digits">
               <input className={inputCls} inputMode="numeric" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required />
             </Field>

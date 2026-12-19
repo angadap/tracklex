@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, X } from "lucide-react";
 
 export const inputCls =
-  "h-12 w-full rounded-xl bg-surface-2 px-4 text-[15px] text-white placeholder:text-muted outline-none ring-1 ring-hair focus:ring-2 focus:ring-white";
+  "h-12 w-full rounded-xl bg-surface-2 px-4 text-[15px] text-ink placeholder:text-muted outline-none ring-1 ring-hair focus:ring-2 focus:ring-primary";
 
 export function Page({ children }) {
   return <div className="mx-auto max-w-md px-4">{children}</div>;
@@ -29,10 +29,10 @@ export function TopBar({ title, back, backLabel = "Back", right, sub }) {
 }
 
 const variants = {
-  primary: "bg-white text-void",
-  soft: "bg-surface-2 text-white",
+  primary: "bg-primary text-void",
+  soft: "bg-surface-2 text-ink ring-1 ring-hair",
   ghost: "text-soft",
-  danger: "bg-[#3a1620] text-[#ff8a9b]",
+  danger: "bg-danger-bg text-danger",
 };
 
 export function Btn({ variant = "primary", to, className = "", children, ...rest }) {
@@ -60,8 +60,8 @@ export function Field({ label, hint, children }) {
 
 const chipTones = {
   neutral: "bg-surface-2 text-soft",
-  good: "bg-[#12301f] text-live",
-  warn: "bg-[#33270f] text-[#fbbf24]",
+  good: "bg-good-bg text-live",
+  warn: "bg-warn-bg text-warn",
 };
 export function Chip({ tone = "neutral", children }) {
   return <span className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold ${chipTones[tone]}`}>{children}</span>;
@@ -93,7 +93,7 @@ export function Empty({ title, children, action }) {
 export function ErrorText({ children }) {
   if (!children) return null;
   return (
-    <p role="alert" className="rounded-xl bg-[#3a1620] px-4 py-3 text-sm font-semibold text-[#ff8a9b]">
+    <p role="alert" className="rounded-xl bg-danger-bg px-4 py-3 text-sm font-semibold text-danger">
       {children}
     </p>
   );
@@ -108,7 +108,7 @@ export function Segmented({ value, onChange, options }) {
           role="tab"
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`h-10 flex-1 rounded-full text-sm font-bold ${value === o.value ? "bg-white text-void" : "text-soft"}`}
+          className={`h-10 flex-1 rounded-full text-sm font-bold ${value === o.value ? "bg-primary text-void" : "text-soft"}`}
         >
           {o.label}
         </button>
@@ -127,7 +127,7 @@ export function Sheet({ open, onClose, title, children }) {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={title}>
-      <button aria-label="Close" onClick={onClose} className="absolute inset-0 bg-black/60" />
+      <button aria-label="Close" onClick={onClose} className="absolute inset-0 bg-ink/50" />
       <div className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-surface p-5 pb-8">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-3xl font-extrabold italic uppercase">{title}</h2>

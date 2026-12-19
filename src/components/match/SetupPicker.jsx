@@ -21,7 +21,7 @@ function Seg({ options, value, onChange, label, disabled = () => false }) {
     <div role="radiogroup" aria-label={label} className="flex gap-1.5 rounded-xl bg-surface-2 p-1">
       {options.map((o) => (
         <button key={String(o.value)} type="button" role="radio" aria-checked={value === o.value} disabled={disabled(o)} onClick={() => onChange(o.value)}
-          className={`h-10 flex-1 rounded-lg text-sm font-bold disabled:opacity-30 ${value === o.value ? "bg-white text-void" : "text-soft"}`}>{o.label}</button>
+          className={`h-10 flex-1 rounded-lg text-sm font-bold disabled:opacity-30 ${value === o.value ? "bg-primary text-void" : "text-soft"}`}>{o.label}</button>
       ))}
     </div>
   );
@@ -119,7 +119,7 @@ export default function SetupPicker({ n, isTeam, onBuild, onMore }) {
                       <li key={i} className="flex items-center gap-3 rounded-xl bg-surface-2 px-3.5 py-2.5">
                         <span className="w-[4.5rem] shrink-0 text-sm font-bold">{groupName(i + 1)}</span>
                         <span className="flex flex-1 flex-wrap gap-1" aria-hidden="true">
-                          {Array.from({ length: z }).map((_, k) => <span key={k} className={`h-2.5 w-2.5 rounded-full ${thenKo && k < adv ? "bg-white" : "bg-white/25"}`} />)}
+                          {Array.from({ length: z }).map((_, k) => <span key={k} className={`h-2.5 w-2.5 rounded-full ${thenKo && k < adv ? "bg-primary" : "bg-primary/25"}`} />)}
                         </span>
                         <span className="shrink-0 text-[13px] text-soft">{z} players</span>
                       </li>
@@ -127,7 +127,7 @@ export default function SetupPicker({ n, isTeam, onBuild, onMore }) {
                   </ul>
                   <p className="mt-2 text-[13px] text-soft">
                     {thenKo
-                      ? `Everyone plays everyone in their group. The top ${adv} of each group (the white dots) go through: ${qualifierCount(plan.sizes, adv)} players reach the knockout.`
+                      ? `Everyone plays everyone in their group. The top ${adv} of each group (the green dots) go through: ${qualifierCount(plan.sizes, adv)} players reach the knockout.`
                       : "Everyone plays everyone in their group. The group tables decide the ranking."}
                     {" "}Players are put in groups at random.
                   </p>

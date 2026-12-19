@@ -34,7 +34,7 @@ export default function SportTile({ sport, status }) {
   return (
     <Link
       to={`/sport/${sport.slug}`}
-      className="card-press relative block aspect-square overflow-hidden rounded-[26px] p-4"
+      className="card-press relative block aspect-square overflow-hidden rounded-[26px] p-4 text-white"
       style={{ background: sport.gradient }}
     >
       {Icon && <Icon className="absolute -bottom-8 -right-8 h-36 w-36 text-white/15" />}

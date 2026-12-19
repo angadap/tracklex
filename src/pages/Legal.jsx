@@ -46,8 +46,8 @@ export function Privacy() {
 
         <H>Contact</H>
         <P>
-          Questions or requests about your data: {CONTACT_EMAIL ? <>write to <a className="font-bold text-white underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or </> : null}
-          use the request form on the <Link to="/delete-account" className="font-bold text-white underline">Delete account</Link> page.
+          Questions or requests about your data: {CONTACT_EMAIL ? <>write to <a className="font-bold text-ink underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or </> : null}
+          use the request form on the <Link to="/delete-account" className="font-bold text-ink underline">Delete account</Link> page.
         </P>
         <P>If this policy changes, the date at the top changes with it.</P>
       </Page>

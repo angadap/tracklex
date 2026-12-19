@@ -7,9 +7,9 @@ function Pills({ items, value, onChange, label }) {
     <div role="tablist" aria-label={label} className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1">
       {items.map((it) => (
         <button key={it.key} type="button" role="tab" aria-selected={value === it.key} onClick={() => onChange(it.key)}
-          className={`flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-bold ${value === it.key ? "bg-white text-void" : "bg-surface text-soft"}`}>
+          className={`flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-bold ${value === it.key ? "bg-primary text-void" : "bg-surface text-soft"}`}>
           {it.label}
-          {it.pending > 0 && <span aria-label={`${it.pending} to play`} className={`h-1.5 w-1.5 rounded-full ${value === it.key ? "bg-void" : "bg-white"}`} />}
+          {it.pending > 0 && <span aria-label={`${it.pending} to play`} className={`h-1.5 w-1.5 rounded-full ${value === it.key ? "bg-void" : "bg-primary"}`} />}
         </button>
       ))}
     </div>

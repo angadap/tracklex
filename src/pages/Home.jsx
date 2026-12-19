@@ -28,7 +28,7 @@ export default function Home() {
             <User size={17} aria-hidden="true" />
           </Link>
         ) : (
-          <Link to="/login" className="inline-flex h-9 items-center rounded-full bg-white px-4 text-sm font-bold text-void">Sign in</Link>
+          <Link to="/login" className="inline-flex h-9 items-center rounded-full bg-primary px-4 text-sm font-bold text-void">Sign in</Link>
         )}
       </div>
 
@@ -37,7 +37,7 @@ export default function Home() {
           <p className="text-sm font-bold text-muted">Hi, {first}</p>
         ) : (
           <p className="text-sm text-soft">
-            Browsing as a guest. <Link to="/signup" className="font-bold text-white underline">Register</Link> to enter events.
+            Browsing as a guest. <Link to="/signup" className="font-bold text-ink underline">Register</Link> to enter events.
           </p>
         )}
         <h1 className="mt-2 font-display text-[56px] font-extrabold italic uppercase leading-[0.92]">Pick your game</h1>

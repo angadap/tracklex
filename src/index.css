@@ -1,13 +1,21 @@
 @import "tailwindcss";
 
 @theme {
-  --color-void: #0a0b12;
-  --color-surface: #171927;
-  --color-surface-2: #1f2234;
-  --color-hair: #232638;
-  --color-soft: #9aa0b8;
-  --color-muted: #7e86a6;
-  --color-live: #4ade80;
+  /* Paper and court green (Angad, 2026-12-18): a light, calm page with white cards and one green. */
+  --color-void: #f5f3ec;
+  --color-surface: #ffffff;
+  --color-surface-2: #ece9df;
+  --color-hair: #e3dfd3;
+  --color-ink: #17261f;
+  --color-soft: #4a574f;
+  --color-muted: #5b665e;
+  --color-primary: #0f5c47;
+  --color-live: #166534;
+  --color-good-bg: #ddf0e4;
+  --color-warn: #7a4b00;
+  --color-warn-bg: #fbefd2;
+  --color-danger: #9b1c1c;
+  --color-danger-bg: #fbe3e3;
 
   --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
   --font-sans: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -21,14 +29,20 @@ body,
 
 body {
   background: var(--color-void);
-  color: #fff;
+  color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
 }
 
+/* white cards get a hairline so they read on the paper page */
+.bg-surface {
+  outline: 1px solid var(--color-hair);
+  outline-offset: -1px;
+}
+
 :focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--color-primary);
   outline-offset: 3px;
 }
 

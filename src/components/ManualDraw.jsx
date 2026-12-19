@@ -60,14 +60,14 @@ export default function ManualDraw({ entries, onSave, error }) {
 
   const Chip = ({ id }) => (
     <button type="button" onPointerDown={start(id)} style={{ touchAction: "none" }}
-      className={`max-w-full cursor-grab select-none truncate rounded-full px-3 py-2 text-sm font-semibold ${picked === id ? "bg-white text-void" : "bg-surface-2"} ${drag?.moving && drag.id === id ? "opacity-40" : ""}`}>
+      className={`max-w-full cursor-grab select-none truncate rounded-full px-3 py-2 text-sm font-semibold ${picked === id ? "bg-primary text-void" : "bg-surface-2"} ${drag?.moving && drag.id === id ? "opacity-40" : ""}`}>
       {nameOf(id)}
     </button>
   );
 
   const Slot = ({ k, id }) => (
     <div data-slot={k} onClick={() => { if (picked && !id) place(picked, k); }}
-      className={`flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl border border-dashed px-2 ${id ? "border-transparent bg-surface-2" : picked ? "border-white/70 bg-surface-2/50" : "border-hair"}`}>
+      className={`flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl border border-dashed px-2 ${id ? "border-transparent bg-surface-2" : picked ? "border-primary/70 bg-surface-2/50" : "border-hair"}`}>
       {id ? <Chip id={id} /> : <span className="text-[13px] text-muted">Drop player</span>}
     </div>
   );
@@ -115,7 +115,7 @@ export default function ManualDraw({ entries, onSave, error }) {
 
       {drag?.moving && (
         <div style={{ position: "fixed", left: drag.x, top: drag.y, transform: "translate(-50%, -120%)", pointerEvents: "none", zIndex: 100 }}
-          className="rounded-full bg-white px-3 py-2 text-sm font-bold text-void shadow-lg">{nameOf(drag.id)}</div>
+          className="rounded-full bg-primary px-3 py-2 text-sm font-bold text-void shadow-lg">{nameOf(drag.id)}</div>
       )}
     </div>
   );

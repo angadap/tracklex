@@ -35,15 +35,15 @@ export default function Rally({ className = "" }) {
   return (
     <svg viewBox="0 0 390 200" role="img" aria-label="A table tennis ball rallying back and forth over the net" className={`block ${className}`}>
       {/* the path the ball keeps tracing */}
-      <path d={PATH} stroke="#fff" strokeOpacity="0.16" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="0.1 7" fill="none" />
+      <path d={PATH} stroke="#17261F" strokeOpacity="0.28" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="0.1 7" fill="none" />
       {/* table: legs, top, white edge line, net */}
-      <rect x="44" y="156" width="6" height="44" rx="2" fill="#232638" />
-      <rect x="340" y="156" width="6" height="44" rx="2" fill="#232638" />
-      <rect x="0" y="146" width="390" height="10" fill="#2B2BFF" />
+      <rect x="44" y="156" width="6" height="44" rx="2" fill="#17261F" />
+      <rect x="340" y="156" width="6" height="44" rx="2" fill="#17261F" />
+      <rect x="0" y="146" width="390" height="10" fill="#0F5C47" />
       <rect x="0" y="146" width="390" height="2" fill="#fff" fillOpacity="0.85" />
-      <rect x="189" y="122" width="12" height="24" fill="#fff" fillOpacity="0.16" />
-      <rect x="189" y="122" width="12" height="2" fill="#fff" />
-      <rect x="187.5" y="122" width="2" height="24" rx="1" fill="#fff" fillOpacity="0.8" />
+      <rect x="189" y="122" width="12" height="24" fill="#17261F" fillOpacity="0.14" />
+      <rect x="189" y="122" width="12" height="2" fill="#17261F" />
+      <rect x="187.5" y="122" width="2" height="24" rx="1" fill="#17261F" fillOpacity="0.8" />
       {frozen ? (
         <>
           {FROZEN.trail.map(([x, y, r, o]) => <circle key={x} cx={x} cy={y} r={r} fill="#FF8A1F" opacity={o} />)}

@@ -104,7 +104,7 @@ export default function Profile() {
 
 
         {due > 0 && (
-          <div className="mt-3 rounded-2xl bg-[#33270f] px-4 py-3 text-sm text-[#fbbf24]">
+          <div className="mt-3 rounded-2xl bg-warn-bg px-4 py-3 text-sm text-warn">
             <b>{formatMoney(due)}</b> in entry fees is unpaid. Pay the organiser directly and they will mark it paid.
           </div>
         )}
@@ -113,7 +113,7 @@ export default function Profile() {
           right={
             <button
               onClick={() => { setForm({ ...blank, relation: players.length ? "child" : "self" }); setError(""); }}
-              className="inline-flex items-center gap-1 text-sm font-bold text-white"
+              className="inline-flex items-center gap-1 text-sm font-bold text-ink"
             >
               <Plus size={16} aria-hidden="true" /> Add player
             </button>

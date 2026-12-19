@@ -60,7 +60,7 @@ export default function App() {
   return (
     <div className="min-h-screen pb-32">
       {db.error && (
-        <p role="alert" className="bg-[#33270f] px-4 py-2 text-center text-xs font-bold text-[#fbbf24]">{db.error}</p>
+        <p role="alert" className="bg-warn-bg px-4 py-2 text-center text-xs font-bold text-warn">{db.error}</p>
       )}
       <Gate>
         <Routes>

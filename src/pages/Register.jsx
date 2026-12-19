@@ -97,7 +97,7 @@ export default function Register() {
         <TopBar title="You're in" back={back} backLabel="Table Tennis" />
         <Page>
           <Card className="text-center">
-            <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-[#12301f] text-live"><Check size={28} aria-hidden="true" /></span>
+            <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-good-bg text-live"><Check size={28} aria-hidden="true" /></span>
             <p className="mt-3 text-lg font-bold">{done.name} is entered in {done.count} {done.count === 1 ? "category" : "categories"}</p>
             <p className="mt-1 text-sm text-soft">
               {done.total > 0 ? `Pay ${formatMoney(done.total)} to the organiser. They will mark it paid in the app.` : "There is nothing to pay for these events."}
@@ -114,7 +114,7 @@ export default function Register() {
 
   const Step = ({ n, title, note }) => (
     <div className="mb-3 mt-7 flex items-start gap-3 first:mt-0">
-      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white text-sm font-extrabold text-void">{n}</span>
+      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary text-sm font-extrabold text-void">{n}</span>
       <div>
         <p className="font-bold leading-7">{title}</p>
         {note && <p className="text-[13px] text-soft">{note}</p>}
@@ -138,9 +138,9 @@ export default function Register() {
                   <button
                     onClick={() => { setParams({ t: t.id }, { replace: true }); setPicked({}); setError(""); }}
                     aria-pressed={on}
-                    className={`flex w-full items-center gap-3 rounded-2xl p-4 text-left ${on ? "bg-white text-void" : "bg-surface"}`}
+                    className={`flex w-full items-center gap-3 rounded-2xl p-4 text-left ${on ? "bg-primary text-void" : "bg-surface"}`}
                   >
-                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${on ? "bg-void text-white" : "bg-surface-2"}`}>
+                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${on ? "bg-void text-primary" : "bg-surface-2"}`}>
                       {on && <Check size={14} aria-hidden="true" />}
                     </span>
                     <span className="min-w-0 flex-1">
@@ -164,7 +164,7 @@ export default function Register() {
               key={p.id}
               onClick={() => { setPlayerId(p.id); setPicked({}); setError(""); }}
               aria-pressed={playerId === p.id}
-              className={`h-11 rounded-full px-5 text-sm font-bold ${playerId === p.id ? "bg-white text-void" : "bg-surface text-soft"}`}
+              className={`h-11 rounded-full px-5 text-sm font-bold ${playerId === p.id ? "bg-primary text-void" : "bg-surface text-soft"}`}
             >
               {p.name}
             </button>
@@ -192,9 +192,9 @@ export default function Register() {
                         disabled={already || closed}
                         onClick={() => toggle(c)}
                         aria-pressed={on}
-                        className={`flex w-full items-center gap-3 rounded-2xl p-4 text-left ${on ? "bg-white text-void" : "bg-surface"} disabled:opacity-50`}
+                        className={`flex w-full items-center gap-3 rounded-2xl p-4 text-left ${on ? "bg-primary text-void" : "bg-surface"} disabled:opacity-50`}
                       >
-                        <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${on ? "bg-void text-white" : "bg-surface-2"}`}>
+                        <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${on ? "bg-void text-primary" : "bg-surface-2"}`}>
                           {(on || already) && <Check size={14} aria-hidden="true" />}
                         </span>
                         <span className="min-w-0 flex-1">

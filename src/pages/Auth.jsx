@@ -7,9 +7,9 @@ import { Field, Btn, ErrorText, Card } from "../components/ui.jsx";
 
 // One job per screen: /login signs a player in, /signup registers one (two short steps), /staff is for admins and organisers.
 const field =
-  "h-14 w-full rounded-xl bg-surface-2 px-4 text-lg text-white placeholder:text-muted outline-none ring-1 ring-hair focus:ring-2 focus:ring-white";
+  "h-14 w-full rounded-xl bg-surface-2 px-4 text-lg text-ink placeholder:text-muted outline-none ring-1 ring-hair focus:ring-2 focus:ring-primary";
 const pinField =
-  "h-14 w-full rounded-xl bg-surface-2 px-4 text-center font-display text-3xl font-bold tracking-[0.5em] text-white placeholder:font-sans placeholder:text-base placeholder:font-medium placeholder:text-muted placeholder:tracking-normal outline-none ring-1 ring-hair focus:ring-2 focus:ring-white";
+  "h-14 w-full rounded-xl bg-surface-2 px-4 text-center font-display text-3xl font-bold tracking-[0.5em] text-ink placeholder:font-sans placeholder:text-base placeholder:font-medium placeholder:text-muted placeholder:tracking-normal outline-none ring-1 ring-hair focus:ring-2 focus:ring-primary";
 
 // Progress for registration, drawn like the ball's trail in the logo: dots joined by a dotted line, the ball on the current step.
 function TrailSteps({ step, total }) {
@@ -20,8 +20,8 @@ function TrailSteps({ step, total }) {
           const n = i + 1;
           return (
             <div key={n} className="flex flex-1 items-center gap-2 last:flex-none">
-              <span className={`h-3.5 w-3.5 shrink-0 rounded-full ${n === step ? "bg-[#FF8A1F]" : n < step ? "bg-white" : "bg-surface-2"}`} />
-              {n < total && <span className={`flex-1 border-t-2 border-dotted ${n < step ? "border-white/70" : "border-hair"}`} />}
+              <span className={`h-3.5 w-3.5 shrink-0 rounded-full ${n === step ? "bg-[#FF8A1F]" : n < step ? "bg-primary" : "bg-surface-2"}`} />
+              {n < total && <span className={`flex-1 border-t-2 border-dotted ${n < step ? "border-primary/70" : "border-hair"}`} />}
             </div>
           );
         })}
@@ -149,20 +149,20 @@ export default function Auth({ initialMode = "login" }) {
         <Card className="mt-6">
           <p className="text-sm font-bold">Demo mode</p>
           <p className="mt-1 text-sm text-soft">
-            Username <b className="text-white">admin</b>, password <b className="text-white">admin123</b>. Data stays on this device only.
+            Username <b className="text-ink">admin</b>, password <b className="text-ink">admin123</b>. Data stays on this device only.
           </p>
         </Card>
       )}
 
       <div className="mt-8 flex flex-col items-center gap-3 border-t border-hair pt-6 text-sm text-soft">
         {mode === "login" && (
-          <p>No account yet? <Link to="/signup" state={{ from }} className="font-bold text-white underline">New registration</Link></p>
+          <p>No account yet? <Link to="/signup" state={{ from }} className="font-bold text-ink underline">New registration</Link></p>
         )}
         {mode === "register" && (
-          <p>Already registered? <Link to="/login" state={{ from }} className="font-bold text-white underline">Sign in</Link></p>
+          <p>Already registered? <Link to="/login" state={{ from }} className="font-bold text-ink underline">Sign in</Link></p>
         )}
         {mode === "staff" && (
-          <p>Not staff? <Link to="/login" className="font-bold text-white underline">Player sign in</Link></p>
+          <p>Not staff? <Link to="/login" className="font-bold text-ink underline">Player sign in</Link></p>
         )}
         {mode !== "staff" && (
           <Link to="/staff" className="text-xs font-bold text-muted underline">Admin or organiser sign in</Link>

@@ -29,7 +29,7 @@ export default function Rankings({ db, categoryId }) {
             {places ? (
               <ul className="space-y-1.5">
                 {places.map((p, i) => (
-                  <li key={i} className={`flex items-center gap-3 rounded-xl px-4 py-3 ${p.place === 1 ? "bg-[#33270f] text-[#fbbf24]" : "bg-surface"}`}>
+                  <li key={i} className={`flex items-center gap-3 rounded-xl px-4 py-3 ${p.place === 1 ? "bg-warn-bg text-warn" : "bg-surface"}`}>
                     {p.place === 1 ? <Trophy size={16} aria-hidden="true" /> : <span className="w-4 text-center font-display text-lg font-extrabold italic text-soft">{p.place}</span>}
                     <span className="min-w-0 flex-1 truncate text-sm font-bold">{entryName(db, p.regId)}</span>
                     <span className={`shrink-0 text-xs font-bold ${p.place === 1 ? "" : "text-muted"}`}>{p.joint ? "Joint third" : PLACE[p.place]}</span>

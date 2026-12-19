@@ -3,8 +3,8 @@ import { entryName, dateTimeText, resultNote, gamesText, rubbersOf } from "../li
 function Side({ name, score, win, dim, hideScore }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <span className={`min-w-0 truncate text-[15px] ${win ? "font-extrabold text-white" : dim ? "text-muted" : "font-semibold text-soft"}`}>{name}</span>
-      {!hideScore && <span className={`font-display text-2xl font-extrabold italic tabular-nums ${win ? "text-white" : "text-muted"}`}>{score ?? "–"}</span>}
+      <span className={`min-w-0 truncate text-[15px] ${win ? "font-extrabold text-ink" : dim ? "text-muted" : "font-semibold text-soft"}`}>{name}</span>
+      {!hideScore && <span className={`font-display text-2xl font-extrabold italic tabular-nums ${win ? "text-ink" : "text-muted"}`}>{score ?? "–"}</span>}
     </div>
   );
 }
@@ -18,7 +18,7 @@ export default function MatchRow({ m, db, onClick, mine, cta, next }) {
   const compact = !!cta && !done && !m.bye;
   const Tag = onClick ? "button" : "div";
   const tag = cta && (
-    <span className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${next ? "bg-white text-void" : "bg-surface-2 text-white"}`}>{cta}</span>
+    <span className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${next ? "bg-primary text-void" : "bg-surface-2 text-ink"}`}>{cta}</span>
   );
   const meta = compact
     ? [next ? "Up next" : "", m.scheduledAt ? dateTimeText(m.scheduledAt) : "", m.note].filter(Boolean).join(" · ")
@@ -26,7 +26,7 @@ export default function MatchRow({ m, db, onClick, mine, cta, next }) {
   return (
     <Tag
       onClick={onClick}
-      className={`block w-full rounded-2xl bg-surface px-4 py-3 text-left ${mine || next ? "ring-1 ring-white/70" : ""}`}
+      className={`block w-full rounded-2xl bg-surface px-4 py-3 text-left ${mine || next ? "ring-1 ring-primary/70" : ""}`}
     >
       <div className={compact ? "flex items-center gap-3" : ""}>
         <div className="min-w-0 flex-1">
