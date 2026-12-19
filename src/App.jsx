@@ -15,6 +15,14 @@ import Players from "./pages/admin/Players.jsx";
 import Settings from "./pages/admin/Settings.jsx";
 import Organisers from "./pages/admin/Organisers.jsx";
 import Password from "./pages/admin/Password.jsx";
+import MyMatches from "./pages/MyMatches.jsx";
+import Records from "./pages/Records.jsx";
+import Desk from "./pages/admin/Desk.jsx";
+import Import from "./pages/admin/Import.jsx";
+import Reports from "./pages/admin/Reports.jsx";
+import Announcements from "./pages/admin/Announcements.jsx";
+import Activity from "./pages/admin/Activity.jsx";
+import Config from "./pages/admin/Config.jsx";
 import Placeholder from "./pages/Placeholder.jsx";
 import { useDb, me, isAdmin, isStaff, isStaffAccount, can, canManage } from "./lib/db.js";
 
@@ -75,11 +83,19 @@ export default function App() {
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/delete-account" element={<DeleteAccount />} />
           <Route path="/profile" element={<Profile />} />
+          <Route path="/my-matches" element={<MyMatches />} />
+          <Route path="/records" element={<Records />} />
           <Route path="/admin" element={<StaffOnly><AdminHome /></StaffOnly>} />
           <Route path="/admin/tournaments" element={<StaffOnly need={SETUP}><Tournaments /></StaffOnly>} />
           <Route path="/admin/tournaments/:tid" element={<StaffOnly need={SETUP}><TournamentPage /></StaffOnly>} />
           <Route path="/admin/categories/:cid" element={<StaffOnly need={SETUP}><CategoryPage /></StaffOnly>} />
           <Route path="/admin/players" element={<StaffOnly need="entries"><Players /></StaffOnly>} />
+          <Route path="/admin/desk" element={<StaffOnly need="entries"><Desk /></StaffOnly>} />
+          <Route path="/admin/import" element={<StaffOnly need="entries"><Import /></StaffOnly>} />
+          <Route path="/admin/reports" element={<StaffOnly><Reports /></StaffOnly>} />
+          <Route path="/admin/announcements" element={<StaffOnly><Announcements /></StaffOnly>} />
+          <Route path="/admin/activity" element={<StaffOnly adminOnly><Activity /></StaffOnly>} />
+          <Route path="/admin/config" element={<StaffOnly adminOnly><Config /></StaffOnly>} />
           <Route path="/admin/settings" element={<StaffOnly adminOnly><Settings /></StaffOnly>} />
           <Route path="/admin/organisers" element={<StaffOnly adminOnly><Organisers /></StaffOnly>} />
           <Route path="/admin/password" element={<StaffOnly accountOnly><Password /></StaffOnly>} />

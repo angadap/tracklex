@@ -15,6 +15,12 @@ const uid = () =>
   globalThis.crypto?.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 const initial = () => ({
+  config: {}, // organisation settings: orgName, contactEmail, contactPhone, societies [], paymentNote
+  announcements: [], // { id, tournamentId | null, title, body, author, archived, createdAt }
+  sponsors: [], // { id, tournamentId | null, name, link, image, active }
+  partnerRequests: [], // { id, categoryId, requesterPlayerId, partnerPlayerId, requesterName, partnerName, status, regId, createdAt, respondedAt }
+  activity: [], // { id, at, actorName, actorRole, action, subject, summary }  (admin reads)
+  receiptSeq: 0,
   deletionRequests: [], // { id, mobile, name, note, createdAt }
   teams: [], // { id, categoryId, name, society, createdAt }  (team categories: each team is also a registration with teamId)
   teamMembers: [], // { id, teamId, name }
@@ -40,6 +46,12 @@ const upgrade = (s) => {
   let next = {
     ...s,
     tournaments: s.tournaments || [],
+    config: s.config || {},
+    announcements: s.announcements || [],
+    sponsors: s.sponsors || [],
+    partnerRequests: s.partnerRequests || [],
+    activity: s.activity || [],
+    receiptSeq: s.receiptSeq || 0,
     teams: s.teams || [],
     teamMembers: s.teamMembers || [],
     rubbers: s.rubbers || [],
@@ -146,6 +158,13 @@ const shuffle = (a) => {
   return x;
 };
 
+// Adds one line to the activity log (the live database does this with triggers).
+const withLog = (st, action, subject, summary) => {
+  const who = st.accounts.find((a) => a.id === st.session);
+  const row = { id: uid(), at: new Date().toISOString(), actorName: who?.name || "", actorRole: who?.role || "", action, subject, summary };
+  return { ...st, activity: [row, ...(st.activity || [])].slice(0, 500) };
+};
+
 const adminOnly = () => fail("Only the admin can do this.");
 const notYours = () => fail("You can only manage the tournament you are assigned to.");
 const noPerm = () => fail("You do not have permission for this. Ask the admin.");
@@ -215,7 +234,19 @@ export async function resetPin(accountId, pin) {
   const acc = state.accounts.find((a) => a.id === accountId && a.role === "player");
   if (!acc) return fail("Account not found.");
   const pinHash = await hashPin(acc.mobile, pin);
-  commit({ ...state, accounts: state.accounts.map((a) => (a.id === accountId ? { ...a, pinHash } : a)) });
+  commit(withLog({ ...state, accounts: state.accounts.map((a) => (a.id === accountId ? { ...a, pinHash } : a)) }, "reset_pin", "player", `Reset the PIN of ${acc.name}`));
+  return ok();
+}
+
+// A player changes their own PIN (current PIN needed).
+export async function changePin({ current, next }) {
+  const acc = me(state);
+  if (!acc || acc.role !== "player") return fail("Sign in with a player account first.");
+  if (acc.pinHash !== (await hashPin(acc.mobile, current || ""))) return fail("Your current PIN is incorrect.");
+  if (!/^\d{4,6}$/.test(next || "")) return fail("The new PIN must be 4 to 6 digits.");
+  if (next === current) return fail("Choose a PIN different from the current one.");
+  const pinHash = await hashPin(acc.mobile, next);
+  commit({ ...state, accounts: state.accounts.map((a) => (a.id === acc.id ? { ...a, pinHash } : a)) });
   return ok();
 }
 
@@ -276,8 +307,8 @@ export async function register({ playerId, categoryId, partnerName = "" }) {
   if (!isEligible(player, cat)) return fail(`${player.name} is not eligible for ${cat.name}.`);
   if (state.registrations.some((r) => r.playerId === playerId && r.categoryId === categoryId)) return fail("Already entered in this category.");
   if (state.matches.some((m) => m.categoryId === categoryId)) return fail("The draw for this category has started. Entries are closed.");
-  if (cat.format === "doubles" && !partnerName.trim()) return fail("Enter your doubles partner's name.");
-  const reg = { id: uid(), playerId, categoryId, partnerName: cat.format === "doubles" ? partnerName.trim() : "", paid: false, paidAt: null, createdAt: new Date().toISOString() };
+  if (cat.format === "doubles") return fail("Doubles entries need your partner's approval. Choose a partner.");
+  const reg = { id: uid(), playerId, categoryId, partnerName: "", paid: false, paidAt: null, createdAt: new Date().toISOString() };
   commit({ ...state, registrations: [...state.registrations, reg] });
   return ok();
 }
@@ -292,12 +323,7 @@ export async function withdraw(regId) {
   return ok();
 }
 
-export async function setPaid(regId, paid) {
-  const e = need(entrySport(regId), "entries");
-  if (e) return e;
-  commit({ ...state, registrations: state.registrations.map((r) => (r.id === regId ? { ...r, paid, paidAt: paid ? new Date().toISOString() : null } : r)) });
-  return ok();
-}
+export const setPaid = (regId, paid) => recordPayment(regId, paid, "", "");
 
 // ---------- tournaments ----------
 const tournamentSport = (id) => state.tournaments.find((t) => t.id === id)?.sport;
@@ -512,7 +538,7 @@ export async function processDeletion({ requestId, accountId, dismiss }) {
 export async function resetAllData() {
   if (!isAdmin(state)) return adminOnly();
   const staff = state.accounts.filter((a) => a.role === "admin" || a.role === "organiser");
-  commit({ ...initial(), accounts: staff, session: state.session });
+  commit({ ...initial(), accounts: staff, session: state.session, config: state.config });
   return ok();
 }
 
@@ -909,4 +935,238 @@ export async function saveRubber(matchId, { seq, p1, p2, score1, score2 }) {
     ? { ...x, score1: w1, score2: w2, status: "done", resultType: "played", games: null, winnerRegId: w1 > w2 ? m.p1RegId : m.p2RegId }
     : { ...x, score1: null, score2: null, status: "scheduled", winnerRegId: null })) });
   return ok();
+}
+
+
+// ======================= v0.24: info, settings, announcements, sponsors, payments, partners, walk-ins, import =======================
+const todayIso = () => new Date().toISOString().slice(0, 10);
+const catOf = (id) => state.categories.find((c) => c.id === id);
+const nextReceipt = (st) => `TLX-${String(new Date().getFullYear()).slice(2)}-${String(st.receiptSeq + 1).padStart(5, "0")}`;
+
+export async function setTournamentInfo(id, { venue = "", about = "", rules = "", contactName = "", contactPhone = "" }) {
+  if (!tournamentSport(id)) return fail("Tournament not found.");
+  const e = need(tournamentSport(id), "categories");
+  if (e) return e;
+  if (about.length > 2000 || rules.length > 4000) return fail("That text is too long. Shorten it.");
+  commit({ ...state, tournaments: state.tournaments.map((t) => (t.id === id ? { ...t, venue: venue.trim().slice(0, 200), about: about.trim(), rules: rules.trim(), contactName: contactName.trim().slice(0, 80), contactPhone: contactPhone.trim().slice(0, 20) } : t)) });
+  return ok();
+}
+
+const CONFIG_KEYS = ["orgName", "contactEmail", "contactPhone", "societies", "paymentNote"];
+export async function saveConfig(key, value) {
+  if (!isAdmin(state)) return adminOnly();
+  if (!CONFIG_KEYS.includes(key)) return fail("Unknown setting.");
+  if (key === "societies" ? !Array.isArray(value) : typeof value !== "string") return fail("Enter text.");
+  const v = key === "societies" ? [...new Set(value.map((x) => String(x).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : value.trim();
+  commit(withLog({ ...state, config: { ...state.config, [key]: v } }, "update", "app_config", key));
+  return ok();
+}
+
+export async function postAnnouncement({ tournamentId = null, title, body = "" }) {
+  if (!me(state)) return fail("Sign in first.");
+  if (!tournamentId) { if (!isAdmin(state)) return fail("Only the admin can post to everyone."); }
+  else if (!tournamentSport(tournamentId)) return fail("Tournament not found.");
+  else if (!canManage(state, tournamentSport(tournamentId))) return notYours();
+  if (!(title || "").trim()) return fail("Enter a title.");
+  if (body.length > 1500) return fail("The message is too long. Shorten it.");
+  const row = { id: uid(), tournamentId, title: title.trim().slice(0, 120), body: body.trim(), author: me(state).name, archived: false, createdAt: new Date().toISOString() };
+  commit(withLog({ ...state, announcements: [row, ...state.announcements] }, "insert", "announcements", row.title));
+  return ok();
+}
+
+export async function archiveAnnouncement(id, archived = true) {
+  const a = state.announcements.find((x) => x.id === id);
+  if (!a) return fail("Announcement not found.");
+  if (!a.tournamentId ? !isAdmin(state) : !canManage(state, tournamentSport(a.tournamentId))) return a.tournamentId ? notYours() : adminOnly();
+  commit({ ...state, announcements: state.announcements.map((x) => (x.id === id ? { ...x, archived } : x)) });
+  return ok();
+}
+
+export async function saveSponsor({ id = null, tournamentId = null, name, link = "", image = "", active = true }) {
+  if (!isAdmin(state)) return adminOnly();
+  if (!(name || "").trim()) return fail("Enter the sponsor's name.");
+  if (link && !/^https?:\/\//.test(link)) return fail("The link must start with http:// or https://.");
+  if (image && (!image.startsWith("data:image/") || image.length > 200000)) return fail("That image is not usable. Choose a smaller one.");
+  const data = { tournamentId, name: name.trim().slice(0, 80), link: link.trim(), image, active };
+  if (id) {
+    if (!state.sponsors.some((x) => x.id === id)) return fail("Sponsor not found.");
+    commit(withLog({ ...state, sponsors: state.sponsors.map((x) => (x.id === id ? { ...x, ...data } : x)) }, "update", "sponsors", data.name));
+  } else commit(withLog({ ...state, sponsors: [...state.sponsors, { id: uid(), ...data }] }, "insert", "sponsors", data.name));
+  return ok();
+}
+
+// ---- payments
+export async function recordPayment(regId, paid, mode = "", ref = "") {
+  const e = need(entrySport(regId), "entries");
+  if (e) return e;
+  mode = (mode || "").toLowerCase();
+  if (!["", "cash", "upi", "bank", "other"].includes(mode)) return fail("Choose how it was paid.");
+  const r0 = state.registrations.find((r) => r.id === regId);
+  let seq = state.receiptSeq;
+  const regs = state.registrations.map((r) => {
+    if (r.id !== regId) return r;
+    if (!paid) return { ...r, paid: false, paidAt: null, paidMode: "", paidRef: "" };
+    if (!r.receiptNo) seq += 1;
+    return { ...r, paid: true, paidAt: r.paidAt || new Date().toISOString(), paidMode: mode, paidRef: (ref || "").trim().slice(0, 60), receiptNo: r.receiptNo || nextReceipt(state) };
+  });
+  commit(withLog({ ...state, registrations: regs, receiptSeq: seq }, "update", "registrations", `entry in ${catOf(r0.categoryId)?.name || ""} marked ${paid ? "paid" : "unpaid"}`));
+  return ok();
+}
+
+export async function refundEntry(regId, amount, note = "") {
+  const e = need(entrySport(regId), "entries");
+  if (e) return e;
+  const r = state.registrations.find((x) => x.id === regId);
+  if (!r.paid) return fail("Only a paid entry can be refunded.");
+  const fee = catOf(r.categoryId)?.fee || 0;
+  const a = Number(amount);
+  if (!Number.isInteger(a) || a < 0 || a > fee) return fail(`Enter a refund from 0 up to the fee (${fee}).`);
+  commit(withLog({ ...state, registrations: state.registrations.map((x) => (x.id === regId ? { ...x, refundedAmount: a, refundedAt: a ? new Date().toISOString() : null, refundNote: a ? (note || "").trim().slice(0, 200) : "" } : x)) },
+    "update", "registrations", `entry in ${catOf(r.categoryId)?.name || ""} refund ${a}`));
+  return ok();
+}
+
+// ---- doubles: partner approval
+const takenInCategory = (categoryId, playerId) => state.registrations.some((r) => r.categoryId === categoryId && (r.playerId === playerId || r.partnerPlayerId === playerId));
+export async function partnerCandidates(categoryId, playerId) {
+  const mine = state.players.find((p) => p.id === playerId);
+  if (!mine || mine.accountId !== state.session) return fail("You can only choose a partner for your own players.");
+  const cat = catOf(categoryId);
+  const rows = state.players
+    .filter((p) => p.accountId && p.id !== playerId && cat && isEligible(p, cat) && !takenInCategory(categoryId, p.id))
+    .map((p) => ({ id: p.id, name: p.name, society: p.society || "" }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return ok({ rows });
+}
+
+export async function requestPartner({ playerId, categoryId, partnerId }) {
+  if (me(state)?.role !== "player") return fail("Sign in with a player account first.");
+  const a = state.players.find((p) => p.id === playerId), b = state.players.find((p) => p.id === partnerId), cat = catOf(categoryId);
+  if (!a || !b || !cat) return fail("Player or category not found.");
+  if (a.accountId !== state.session) return fail("You can only enter your own players.");
+  if (cat.format !== "doubles") return fail("This category is not doubles.");
+  if (a.id === b.id) return fail("Choose a different partner.");
+  if (!b.accountId) return fail("That player has no account, so they cannot approve. Ask the organiser to enter the pair.");
+  if (!tournamentById(state, cat.tournamentId)?.regOpen) return fail("Entries for this tournament are closed.");
+  if (state.matches.some((m) => m.categoryId === categoryId)) return fail("The draw for this category has started. Entries are closed.");
+  if (!isEligible(a, cat)) return fail(`${a.name} is not eligible for ${cat.name}.`);
+  if (!isEligible(b, cat)) return fail(`${b.name} is not eligible for ${cat.name}.`);
+  if (takenInCategory(categoryId, a.id) || takenInCategory(categoryId, b.id)) return fail("One of these players is already entered in this category.");
+  if (state.partnerRequests.some((q) => q.categoryId === categoryId && q.status === "pending" && q.requesterPlayerId === a.id)) return fail("You already asked a partner for this category. Cancel that request first.");
+  const now = new Date().toISOString();
+  const q = { id: uid(), categoryId, requesterPlayerId: a.id, partnerPlayerId: b.id, requesterName: a.name, partnerName: b.name, status: "pending", regId: null, createdAt: now, respondedAt: null };
+  if (b.accountId === a.accountId) {
+    const reg = { id: uid(), playerId: a.id, categoryId, partnerName: b.name, partnerPlayerId: b.id, paid: false, paidAt: null, createdAt: now };
+    commit({ ...state, registrations: [...state.registrations, reg], partnerRequests: [...state.partnerRequests, { ...q, status: "approved", regId: reg.id, respondedAt: now }] });
+    return ok({ status: "entered" });
+  }
+  commit({ ...state, partnerRequests: [...state.partnerRequests, q] });
+  return ok({ status: "pending" });
+}
+
+export async function respondPartner(id, approve) {
+  const q = state.partnerRequests.find((x) => x.id === id);
+  if (!q) return fail("Request not found.");
+  const b = state.players.find((p) => p.id === q.partnerPlayerId);
+  if (b?.accountId !== state.session) return fail("Only the invited partner can answer this.");
+  if (q.status !== "pending") return fail("This request was already answered or cancelled.");
+  const now = new Date().toISOString();
+  if (!approve) {
+    commit({ ...state, partnerRequests: state.partnerRequests.map((x) => (x.id === id ? { ...x, status: "declined", respondedAt: now } : x)) });
+    return ok({ status: "declined" });
+  }
+  const cat = catOf(q.categoryId);
+  if (!tournamentById(state, cat?.tournamentId)?.regOpen) return fail("Entries for this tournament are closed.");
+  if (state.matches.some((m) => m.categoryId === q.categoryId)) return fail("The draw for this category has started. Entries are closed.");
+  if (takenInCategory(q.categoryId, q.requesterPlayerId) || takenInCategory(q.categoryId, q.partnerPlayerId)) return fail("One of you is already entered in this category.");
+  const reg = { id: uid(), playerId: q.requesterPlayerId, categoryId: q.categoryId, partnerName: q.partnerName, partnerPlayerId: q.partnerPlayerId, paid: false, paidAt: null, createdAt: now };
+  commit({ ...state, registrations: [...state.registrations, reg], partnerRequests: state.partnerRequests.map((x) => (x.id === id ? { ...x, status: "approved", regId: reg.id, respondedAt: now } : x)) });
+  return ok({ status: "approved" });
+}
+
+export async function cancelPartnerRequest(id) {
+  const q = state.partnerRequests.find((x) => x.id === id);
+  if (!q) return fail("Request not found.");
+  if (state.players.find((p) => p.id === q.requesterPlayerId)?.accountId !== state.session) return fail("Only the person who asked can cancel this.");
+  if (q.status !== "pending") return fail("This request was already answered.");
+  commit({ ...state, partnerRequests: state.partnerRequests.map((x) => (x.id === id ? { ...x, status: "cancelled", respondedAt: new Date().toISOString() } : x)) });
+  return ok();
+}
+
+// ---- organiser: walk-ins and import
+function addEntryFor(st, cat, player, partner) {
+  const reg = { id: uid(), playerId: player.id, categoryId: cat.id, partnerName: cat.format === "doubles" ? partner.trim().slice(0, 80) : "", paid: false, paidAt: null, createdAt: new Date().toISOString() };
+  return { ...st, registrations: [...st.registrations, reg] };
+}
+
+export async function staffAddEntry({ categoryId, playerId = null, name, dob, gender, society = "", phone = "", partner = "", paid = false, mode = "" }) {
+  const cat = catOf(categoryId);
+  if (!cat) return fail("Category not found.");
+  const e = need(cat.sport, "entries");
+  if (e) return e;
+  if (cat.format === "team") return fail("Teams are added on the category page.");
+  if (state.matches.some((m) => m.categoryId === categoryId)) return fail("The draw for this category has started. Entries are closed.");
+  let st = state, pl = playerId && state.players.find((p) => p.id === playerId);
+  if (!pl) {
+    if (!(name || "").trim()) return fail("Enter the player's name.");
+    if (!dob || new Date(dob) > new Date()) return fail("Enter a valid date of birth.");
+    if (!["M", "F"].includes(gender)) return fail("Choose male or female.");
+    pl = { id: uid(), accountId: null, name: name.trim().slice(0, 80), dob, gender, society: society.trim().slice(0, 80), relation: "self", phone: phone.trim().slice(0, 20), tshirt: "", photo: "" };
+    st = { ...st, players: [...st.players, pl] };
+  }
+  if (!isEligible(pl, cat)) return fail(`${pl.name} is not eligible for ${cat.name}.`);
+  if (state.registrations.some((r) => r.playerId === pl.id && r.categoryId === categoryId)) return fail("Already entered in this category.");
+  if (cat.format === "doubles" && !partner.trim()) return fail("Enter the doubles partner's name.");
+  st = addEntryFor(st, cat, pl, partner);
+  const regId = st.registrations[st.registrations.length - 1].id;
+  commit(withLog(st, "insert", "registrations", `entry for ${pl.name} in ${cat.name} (by staff)`));
+  if (paid) await recordPayment(regId, true, mode || "cash", "");
+  return ok({ regId });
+}
+
+export async function staffImport(tournamentId, rows) {
+  const sport = tournamentSport(tournamentId);
+  if (!sport) return fail("Tournament not found.");
+  const e = need(sport, "entries");
+  if (e) return e;
+  if (!Array.isArray(rows) || !rows.length) return fail("Nothing to import.");
+  if (rows.length > 500) return fail("Import at most 500 rows at a time.");
+  let st = state, made = 0, entered = 0;
+  const skipped = [];
+  const payRows = [];
+  rows.forEach((x, i) => {
+    const n = i + 1;
+    const skip = (reason) => skipped.push({ row: n, name: x.name || "", reason });
+    const name = (x.name || "").trim().slice(0, 80);
+    if (!name) return skip("Name is empty");
+    const dob = String(x.dob || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || isNaN(new Date(dob)) || dob > todayIso()) return skip("Date of birth is not valid");
+    const g = String(x.gender || "").trim().slice(0, 1).toUpperCase();
+    if (!["M", "F"].includes(g)) return skip("Gender must be M or F");
+    let cat = null;
+    const cn = String(x.category || "").trim().toLowerCase();
+    if (cn) {
+      cat = st.categories.find((c) => c.tournamentId === tournamentId && c.name.trim().toLowerCase() === cn);
+      if (!cat) return skip(`Category "${x.category}" not found in this tournament`);
+      if (cat.format === "team") return skip("Team categories cannot be imported");
+      if (st.matches.some((m) => m.categoryId === cat.id)) return skip(`The draw for ${cat.name} has started`);
+    }
+    let pl = st.players.find((p) => p.name.trim().toLowerCase() === name.toLowerCase() && p.dob === dob && p.gender === g);
+    const isNew = !pl;
+    if (isNew) pl = { id: uid(), accountId: null, name, dob, gender: g, society: String(x.society || "").trim().slice(0, 80), relation: "self", phone: String(x.phone || "").trim().slice(0, 20), tshirt: "", photo: "" };
+    if (cat) {
+      if (!isEligible(pl, cat)) return skip(`Not eligible for ${cat.name}`);
+      if (st.registrations.some((r) => r.playerId === pl.id && r.categoryId === cat.id)) return skip(`Already entered in ${cat.name}`);
+      if (cat.format === "doubles" && !String(x.partner || "").trim()) return skip("Doubles needs a partner name");
+    }
+    if (isNew) { st = { ...st, players: [...st.players, pl] }; made++; }
+    if (cat) {
+      st = addEntryFor(st, cat, pl, String(x.partner || ""));
+      entered++;
+      if (["y", "yes", "true", "1", "paid"].includes(String(x.paid || "").toLowerCase())) payRows.push(st.registrations[st.registrations.length - 1].id);
+    }
+  });
+  commit(withLog(st, "insert", "import", `Imported ${entered} entries and ${made} new players`));
+  for (const id of payRows) await recordPayment(id, true, "cash", "");
+  return ok({ result: { players_created: made, entries_created: entered, skipped } });
 }

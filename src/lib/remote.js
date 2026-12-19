@@ -37,6 +37,7 @@ const writeGuest = (v) => {
 
 const empty = () => ({
   accounts: [], players: [], tournaments: [], categories: [], stages: [], registrations: [], matches: [], entries: [], teams: [], teamMembers: [], rubbers: [], deletionRequests: [],
+  config: {}, announcements: [], sponsors: [], partnerRequests: [], activity: [],
   session: null, guest: false, error: "",
 });
 
@@ -79,6 +80,7 @@ async function fetchAll(build) {
 const mapTournament = (r) => ({
   id: r.id, sport: r.sport, name: r.name, season: r.season, ageCutoff: r.age_cutoff, startsOn: r.starts_on, endsOn: r.ends_on,
   regOpen: r.reg_open, createdAt: r.created_at,
+  venue: r.venue || "", about: r.about || "", rules: r.rules || "", contactName: r.contact_name || "", contactPhone: r.contact_phone || "",
 });
 const mapCategory = (r) => ({ id: r.id, tournamentId: r.tournament_id, sport: r.sport, name: r.name, gender: r.gender, format: r.format, minAge: r.min_age, maxAge: r.max_age, fee: r.fee });
 const mapStage = (r) => ({ id: r.id, categoryId: r.category_id, seq: r.seq, name: r.name, kind: r.kind, groups: r.groups, legs: r.legs, advance: r.advance, bestOf: r.best_of ?? null, gamePoints: r.game_points ?? 11, tieFormat: r.tie_format ?? null, rounds: r.rounds ?? null, thirdPlace: !!r.third_place, published: !!r.published });
@@ -88,9 +90,20 @@ const mapMatch = (r) => ({
   p1RegId: r.p1_reg_id, p2RegId: r.p2_reg_id, score1: r.score1, score2: r.score2,
   winnerRegId: r.winner_reg_id, status: r.status, bye: r.bye, thirdPlace: !!r.third_place, note: r.note, games: r.games ?? null, resultType: r.result_type || "played",
 });
-const mapPlayer = (r) => ({ id: r.id, accountId: r.account_id, name: r.name, dob: r.dob, gender: r.gender, society: r.society, relation: r.relation, tshirt: r.tshirt || "", photo: r.photo || "" });
-const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, teamId: r.team_id ?? null, partnerName: r.partner_name, seed: r.seed ?? null, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at });
+const mapPlayer = (r) => ({ id: r.id, accountId: r.account_id, name: r.name, dob: r.dob, gender: r.gender, society: r.society, relation: r.relation, tshirt: r.tshirt || "", photo: r.photo || "", phone: r.phone || "" });
+const mapReg = (r) => ({ id: r.id, playerId: r.player_id, categoryId: r.category_id, teamId: r.team_id ?? null, partnerName: r.partner_name, seed: r.seed ?? null, paid: r.paid, paidAt: r.paid_at, createdAt: r.created_at,
+  partnerPlayerId: r.partner_player_id ?? null, paidMode: r.paid_mode || "", paidRef: r.paid_ref || "", receiptNo: r.receipt_no || "", refundedAmount: r.refunded_amount || 0, refundedAt: r.refunded_at || null, refundNote: r.refund_note || "" });
 const mapAccount = (r) => ({ id: r.id, name: r.name, mobile: r.mobile, username: r.username, sport: r.sport, role: r.role, perms: r.perms || [] });
+
+// Newer tables: if the database has not been updated yet, the app still works without them.
+async function softAll(build) {
+  try { return await fetchAll(build); } catch (e) {
+    if (e?.code === "42P01" || e?.code === "PGRST205" || e?.code === "PGRST200" || /does not exist|schema cache/i.test(e?.message || "")) return [];
+    throw e;
+  }
+}
+const CONFIG_OUT = { org_name: "orgName", contact_email: "contactEmail", contact_phone: "contactPhone", societies: "societies", payment_note: "paymentNote" };
+const CONFIG_IN = Object.fromEntries(Object.entries(CONFIG_OUT).map(([a, b]) => [b, a]));
 
 // Everything the current visitor is allowed to see, as one state patch.
 async function loadAll(uid) {
@@ -103,16 +116,21 @@ async function loadAll(uid) {
     fetchAll(() => sb.from("teams").select("*").order("created_at").order("id")),
     fetchAll(() => sb.from("team_members").select("*").order("id")),
     fetchAll(() => sb.from("rubbers").select("*").order("match_id").order("seq")),
+    softAll(() => sb.from("app_config").select("*").order("key")),
+    softAll(() => sb.from("announcements").select("*").order("created_at", { ascending: false }).order("id")),
+    softAll(() => sb.from("sponsors").select("*").order("created_at").order("id")),
   ];
   if (uid) {
     jobs.push(
       fetchAll(() => sb.from("profiles").select("*").order("created_at").order("id")),
       fetchAll(() => sb.from("players").select("*").order("created_at").order("id")),
       fetchAll(() => sb.from("registrations").select("*").order("created_at").order("id")),
-      fetchAll(() => sb.from("deletion_requests").select("*").is("handled_at", null).order("created_at").order("id"))
+      fetchAll(() => sb.from("deletion_requests").select("*").is("handled_at", null).order("created_at").order("id")),
+      softAll(() => sb.from("partner_requests").select("*").order("created_at", { ascending: false }).order("id")),
+      softAll(() => sb.from("activity_log").select("*").order("id", { ascending: false }).limit(300))
     );
   }
-  const [tournaments, categories, stages, matches, entries, teams, teamMembers, rubbers, profiles = [], players = [], regs = [], delReqs = []] = await Promise.all(jobs);
+  const [tournaments, categories, stages, matches, entries, teams, teamMembers, rubbers, cfg, anns, spons, profiles = [], players = [], regs = [], delReqs = [], preqs = [], acts = []] = await Promise.all(jobs);
   return {
     tournaments: tournaments.map(mapTournament),
     categories: categories.map(mapCategory),
@@ -125,11 +143,16 @@ async function loadAll(uid) {
     accounts: profiles.map(mapAccount),
     players: players.map(mapPlayer),
     registrations: regs.map(mapReg),
+    config: Object.fromEntries(cfg.filter((r) => CONFIG_OUT[r.key]).map((r) => [CONFIG_OUT[r.key], r.value])),
+    announcements: anns.map((a) => ({ id: a.id, tournamentId: a.tournament_id, title: a.title, body: a.body, author: a.author, archived: a.archived, createdAt: a.created_at })),
+    sponsors: spons.map((x) => ({ id: x.id, tournamentId: x.tournament_id, name: x.name, link: x.link, image: x.image, active: x.active })),
+    partnerRequests: preqs.map((q) => ({ id: q.id, categoryId: q.category_id, requesterPlayerId: q.requester_player_id, partnerPlayerId: q.partner_player_id, requesterName: q.requester_name, partnerName: q.partner_name, status: q.status, regId: q.reg_id, createdAt: q.created_at, respondedAt: q.responded_at })),
+    activity: acts.map((a) => ({ id: a.id, at: a.at, actorName: a.actor_name, actorRole: a.actor_role, action: a.action, subject: a.subject, summary: a.summary })),
     deletionRequests: delReqs.map((r) => ({ id: r.id, mobile: r.mobile, name: r.name, note: r.note, createdAt: r.created_at })),
   };
 }
 
-const signedOutPatch = () => ({ session: null, accounts: [], players: [], registrations: [], deletionRequests: [] });
+const signedOutPatch = () => ({ session: null, accounts: [], players: [], registrations: [], deletionRequests: [], partnerRequests: [], activity: [] });
 
 let refreshing = null;
 let again = false;
@@ -317,7 +340,6 @@ export const adminRemovePlayer = (id) => rpc("admin_remove_player", { p_id: id }
 export const register = ({ playerId, categoryId, partnerName = "" }) =>
   rpc("register_entry", { p_player_id: playerId, p_category_id: categoryId, p_partner: partnerName });
 export const withdraw = (regId) => rpc("withdraw_entry", { p_reg_id: regId });
-export const setPaid = (regId, paid) => rpc("set_paid", { p_reg_id: regId, p_paid: !!paid });
 
 // ---------- tournaments ----------
 const withId = (res) => (res.ok ? ok({ id: res.data }) : res);
@@ -393,4 +415,54 @@ export async function saveScore(matchId, { score1, score2, note, games, result, 
     p_match_id: matchId, p_score1: Number.isInteger(a) ? a : 0, p_score2: Number.isInteger(b) ? b : 0, p_note: note || "",
     p_games: games && games.length ? games : null, p_result: type, p_winner: winner || null,
   });
+}
+
+
+// ======================= v0.24: info, settings, announcements, sponsors, payments, partners, walk-ins, import =======================
+export async function changePin({ current, next }) {
+  if (!/^\d{4,6}$/.test(current || "")) return fail("Enter your current 4 to 6 digit PIN.");
+  if (!/^\d{4,6}$/.test(next || "")) return fail("The new PIN must be 4 to 6 digits.");
+  if (next === current) return fail("Choose a PIN different from the current one.");
+  return authCall("change-pin", { current, next });
+}
+
+export const setTournamentInfo = (id, i) =>
+  rpc("set_tournament_info", { p_id: id, p_venue: i.venue || "", p_about: i.about || "", p_rules: i.rules || "", p_contact_name: i.contactName || "", p_contact_phone: i.contactPhone || "" });
+
+export const saveConfig = (key, value) => (CONFIG_IN[key] ? rpc("save_config", { p_key: CONFIG_IN[key], p_value: key === "societies" ? [...new Set(value.map((x) => String(x).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : String(value ?? "").trim() }) : fail("Unknown setting."));
+
+export const postAnnouncement = ({ tournamentId = null, title, body = "" }) => rpc("post_announcement", { p_tournament: tournamentId, p_title: title || "", p_body: body });
+export const archiveAnnouncement = (id, archived = true) => rpc("archive_announcement", { p_id: id, p_archived: archived });
+export const saveSponsor = ({ id = null, tournamentId = null, name, link = "", image = "", active = true }) =>
+  rpc("save_sponsor", { p_id: id, p_tournament: tournamentId, p_name: name || "", p_link: link || "", p_image: image || "", p_active: active });
+
+export const recordPayment = (regId, paid, mode = "", ref = "") => rpc("record_payment", { p_reg_id: regId, p_paid: !!paid, p_mode: mode || "", p_ref: ref || "" });
+export const setPaid = (regId, paid) => recordPayment(regId, paid, "", "");
+export const refundEntry = (regId, amount, note = "") => rpc("refund_entry", { p_reg_id: regId, p_amount: Number(amount), p_note: note || "" });
+
+export async function partnerCandidates(categoryId, playerId) {
+  const { data, error } = await sb.rpc("partner_candidates", { p_category: categoryId, p_player: playerId });
+  if (error) return fail(why(error));
+  return ok({ rows: data.map((r) => ({ id: r.id, name: r.name, society: r.society || "" })) });
+}
+export async function requestPartner({ playerId, categoryId, partnerId }) {
+  const res = await rpc("request_partner", { p_player: playerId, p_category: categoryId, p_partner: partnerId });
+  return res.ok ? ok({ status: res.data }) : res;
+}
+export async function respondPartner(id, approve) {
+  const res = await rpc("respond_partner", { p_request: id, p_approve: !!approve });
+  return res.ok ? ok({ status: res.data }) : res;
+}
+export const cancelPartnerRequest = (id) => rpc("cancel_partner_request", { p_request: id });
+
+export async function staffAddEntry({ categoryId, playerId = null, name = "", dob = null, gender = null, society = "", phone = "", partner = "", paid = false, mode = "" }) {
+  const res = await rpc("staff_add_entry", {
+    p_category: categoryId, p_player: playerId, p_name: name, p_dob: dob || null, p_gender: gender, p_society: society, p_phone: phone, p_partner: partner, p_paid: !!paid, p_mode: mode || "",
+  });
+  return res.ok ? ok({ regId: res.data }) : res;
+}
+export async function staffImport(tournamentId, rows) {
+  if (!Array.isArray(rows) || !rows.length) return fail("Nothing to import.");
+  const res = await rpc("staff_import", { p_tournament: tournamentId, p_rows: rows });
+  return res.ok ? ok({ result: res.data }) : res;
 }

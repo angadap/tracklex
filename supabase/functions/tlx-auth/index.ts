@@ -182,6 +182,30 @@ async function staffSignin(b: any, req: Request) {
   return okRes({ session });
 }
 
+// Activity log entry (table from migration 0015). Never blocks the real action.
+async function logEvent(actor: string | null | undefined, action: string, subject: string, summary: string) {
+  try { if (actor) await db.rpc("log_event", { p_actor: actor, p_action: action, p_subject: subject, p_summary: summary }); } catch (_) { /* log is optional */ }
+}
+
+// A player changes their own PIN: the current PIN is checked (and throttled) first.
+async function changePin(b: any, me: Profile | null, req: Request) {
+  if (!me) return fail("Sign in first.");
+  if (me.role !== "player" || !me.mobile) return fail("Admin and organiser accounts change their password instead.");
+  const cur = String(b.current ?? "");
+  const next = String(b.next ?? "");
+  if (!PIN.test(next)) return fail("The new PIN must be 4 to 6 digits.");
+  if (next === cur) return fail("Choose a PIN different from the current one.");
+  if (await attempt(`ip:signin:${ipOf(req)}`, 60, 15)) return fail("Too many attempts from this connection. Try again in a few minutes.");
+  const key = `p:${me.mobile}`;
+  const locked = await attempt(key);
+  if (locked) return fail(locked);
+  if (!PIN.test(cur) || !(await sessionFor(playerEmail(me.mobile), await derive("p", me.mobile, cur)))) return fail("Your current PIN is incorrect.");
+  const { error } = await db.auth.admin.updateUserById(me.id, { password: await derive("p", me.mobile, next) });
+  if (error) return fail("Could not change the PIN. Try again.");
+  await clearFails(key);
+  return okRes();
+}
+
 async function resetPin(b: any, me: Profile | null) {
   if (me?.role !== "admin") return fail(NOT_ADMIN);
   const pin = String(b.pin ?? "");
@@ -191,6 +215,7 @@ async function resetPin(b: any, me: Profile | null) {
   const { error } = await db.auth.admin.updateUserById(target.id, { password: await derive("p", target.mobile, pin) });
   if (error) return fail("Could not reset the PIN. Try again.");
   await clearFails(`p:${target.mobile}`);
+  await logEvent(me.id, "reset_pin", "profiles", `Reset the PIN of ${target.name}`);
   return okRes();
 }
 
@@ -236,6 +261,7 @@ async function deleteOrganiser(b: any, me: Profile | null) {
     return error ? fail("Could not remove organiser access. Try again.") : okRes();
   }
   const { error } = await db.auth.admin.deleteUser(id);
+  if (!error) await logEvent(me.id, "delete", "profiles", "Removed an organiser account");
   return error ? fail("Could not remove the organiser. Try again.") : okRes();
 }
 
@@ -280,8 +306,12 @@ async function resetAllData(me: Profile | null) {
       return fail("Could not delete everything. Try again.");
     }
   }
+  for (const table of ["partner_requests", "announcements"]) {   // newer tables; missing ones are skipped
+    try { await db.from(table).delete().not("id", "is", null); } catch (_) { /* table may not exist yet */ }
+  }
   const { data: players } = await db.from("profiles").select("id").eq("role", "player");
   for (const p of players ?? []) await db.auth.admin.deleteUser(p.id);
+  await logEvent(me.id, "wipe", "all", "Wiped all test data");
   return okRes();
 }
 
@@ -354,6 +384,7 @@ async function processDeletion(b: any, me: Profile | null) {
   if (err) return fail(err);
   await db.from("login_attempts").delete().eq("key", `p:${target.mobile}`);
   if (requestId) await db.from("deletion_requests").update({ handled_at: new Date().toISOString() }).eq("id", requestId);
+  await logEvent(me.id, "delete", "profiles", "Deleted a player account on request");
   return okRes();
 }
 
@@ -389,6 +420,7 @@ Deno.serve(async (req) => {
       case "signup": return await signup(b, req);
       case "signin": return await signin(b, req);
       case "staff-signin": return await staffSignin(b, req);
+      case "change-pin": return await changePin(b, await caller(req), req);
       case "reset-pin": return await resetPin(b, await caller(req));
       case "save-organiser": return await saveOrganiser(b, await caller(req));
       case "delete-organiser": return await deleteOrganiser(b, await caller(req));

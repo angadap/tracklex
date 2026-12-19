@@ -8,7 +8,7 @@ create schema auth; create table auth.users (id uuid primary key default gen_ran
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 grant usage on schema public to anon, authenticated, service_role; grant usage on schema auth to anon, authenticated, service_role;
 `);
-for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams","0012_swiss_double_third","0013_account_deletion"]) {
+for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams","0012_swiss_double_third","0013_account_deletion","0014_info_partners_receipts_staff","0015_activity_log"]) {
   try { await db.exec(fs.readFileSync(M+f+".sql","utf8")); console.log("applied", f); }
   catch (e) { console.log("MIGRATION FAILED", f, e.message); process.exit(2); }
 }
@@ -510,5 +510,142 @@ check("auth_attempt not callable by users", !(await as(admin,"select auth_attemp
   await expectFail("player cannot dismiss a request", accB, "select dismiss_deletion_request($1)", [rq], /admin/);
   await expectOk("admin dismisses a request", admin, "select dismiss_deletion_request($1)", [rq]);
   check("request marked handled", (await su("select handled_at from deletion_requests"))[0].handled_at!==null);
+}
+
+// ---- 0014: info, config, announcements, partners, receipts, staff entry, import
+{
+  const mkP = async (n, mob, dob, g) => { const a = await uid(); await su("insert into profiles (id,name,mobile,role) values ($1,$2,$3,'player')",[a,n,mob]);
+    const p = (await su("insert into players (account_id,name,dob,gender,relation) values ($1,$2,$3,$4,'self') returning id",[a,n,dob,g]))[0].id; return {a,p}; };
+  const A = await mkP("Pa A","9300000001","1990-01-01","M"), B = await mkP("Pa B","9300000002","1991-01-01","M");
+  const C = await mkP("Pa C","9300000003","1992-01-01","M"), W = await mkP("Pa Woman","9300000004","1992-01-01","F");
+  const T2 = (await as(admin,"select save_tournament(null,'table-tennis','Info 2026',2026,'2026-10-01',null,null,true) as id")).rows[0].id;
+  const cS = (await as(admin,"select save_category(null,$1,'Men singles 14','M','singles',18,60,100) as id",[T2])).rows[0].id;
+  const cD = (await as(admin,"select save_category(null,$1,'Men doubles 14','M','doubles',18,60,200) as id",[T2])).rows[0].id;
+  // tournament info
+  await expectOk("setup organiser sets tournament info", orgFull, "select set_tournament_info($1,'Warje hall','About','Rules','Ravi','9999999999')", [T2]);
+  check("info saved", (await su("select venue,contact_name from tournaments where id=$1",[T2]))[0].venue==="Warje hall");
+  await expectFail("scorer cannot set info", orgScorer, "select set_tournament_info($1,'x','','','','')", [T2], /permission/);
+  await expectFail("player cannot set info", A.a, "select set_tournament_info($1,'x','','','','')", [T2]);
+  // config
+  await expectOk("admin saves config", admin, "select save_config('contact_email', to_jsonb('a@b.in'::text))");
+  await expectFail("organiser cannot save config", orgFull, "select save_config('org_name', to_jsonb('x'::text))", [], /admin/);
+  await expectFail("unknown config key refused", admin, "select save_config('zzz', to_jsonb('x'::text))", [], /Unknown/);
+  check("anyone reads config", (await as(null,"select * from app_config")).rows.length===1);
+  // announcements
+  await expectFail("player cannot post", A.a, "select post_announcement(null,'Hi','x')");
+  await expectFail("organiser cannot post to everyone", orgFull, "select post_announcement(null,'Hi','x')", [], /admin/);
+  const an = (await expectOk("organiser posts for own tournament", orgFull, "select post_announcement($1,'Start 9am','Be early') as id", [T2])).rows[0].id;
+  await expectFail("badminton organiser cannot post for TT", orgBD, "select post_announcement($1,'x','y')", [T2]);
+  await expectOk("admin posts to everyone", admin, "select post_announcement(null,'Welcome','Hello')");
+  {const q=await as(null,"select * from announcements"); check("anon reads announcements", q.ok && q.rows.length===2, q.error);}
+  await expectOk("organiser archives own", orgFull, "select archive_announcement($1,true)", [an]);
+  {const q=await as(null,"select * from announcements"); check("archived hidden from public", q.ok && q.rows.length===1, q.error);}
+  // sponsors
+  await expectFail("organiser cannot save sponsor", orgFull, "select save_sponsor(null,null,'X','','',true)", [], /admin/);
+  await expectOk("admin saves sponsor", admin, "select save_sponsor(null,null,'Shop','https://x.in','',true)");
+  await expectFail("bad sponsor link", admin, "select save_sponsor(null,null,'Shop','x.in','',true)", [], /link/);
+  // singles entry, payments, receipts
+  const rS = (await expectOk("A enters singles", A.a, "select register_entry($1,$2,'') as id",[A.p,cS])).rows[0].id;
+  await expectFail("player cannot record payment", A.a, "select record_payment($1,true,'cash','')", [rS]);
+  await expectFail("scorer cannot record payment", orgScorer, "select record_payment($1,true,'cash','')", [rS], /permission/);
+  await expectFail("bad payment mode", orgFull, "select record_payment($1,true,'gold','')", [rS], /how/);
+  await expectOk("organiser records payment", orgFull, "select record_payment($1,true,'upi','UTR1')", [rS]);
+  const r1 = (await su("select * from registrations where id=$1",[rS]))[0];
+  check("receipt number given", /^TLX-\d\d-\d{5}$/.test(r1.receipt_no) && r1.paid && r1.paid_mode==="upi" && r1.paid_ref==="UTR1");
+  await expectOk("mark unpaid", orgFull, "select record_payment($1,false)", [rS]);
+  await expectOk("mark paid again", orgFull, "select record_payment($1,true,'cash','')", [rS]);
+  check("receipt number is kept", (await su("select receipt_no from registrations where id=$1",[rS]))[0].receipt_no===r1.receipt_no);
+  await expectFail("refund above the fee refused", orgFull, "select refund_entry($1,500,'x')", [rS], /refund/);
+  await expectOk("partial refund", orgFull, "select refund_entry($1,40,'late withdrawal')", [rS]);
+  check("refund stored", (await su("select refunded_amount from registrations where id=$1",[rS]))[0].refunded_amount===40);
+  await expectFail("unpaid entry cannot be refunded", orgFull, "select refund_entry((select id from registrations where id<>$1 limit 1),10,'')", [rS]);
+  // doubles partner approval
+  await expectFail("player cannot enter doubles directly", A.a, "select register_entry($1,$2,'Pa B')", [A.p,cD], /approval/);
+  const cands = (await expectOk("partner candidates", A.a, "select * from partner_candidates($1,$2)", [cD, A.p])).rows;
+  check("candidates exclude self and the woman", cands.some(x=>x.id===B.p) && !cands.some(x=>x.id===A.p) && !cands.some(x=>x.id===W.p));
+  await expectFail("cannot list candidates for someone else's player", C.a, "select * from partner_candidates($1,$2)", [cD, A.p]);
+  await expectFail("ineligible partner refused", A.a, "select request_partner($1,$2,$3)", [A.p,cD,W.p], /not eligible/);
+  check("request goes pending", (await expectOk("A asks B", A.a, "select request_partner($1,$2,$3) as s",[A.p,cD,B.p])).rows[0].s==="pending");
+  const rq = (await su("select id from partner_requests where status='pending'"))[0].id;
+  await expectFail("second request refused", A.a, "select request_partner($1,$2,$3)", [A.p,cD,C.p], /already asked/);
+  check("no entry before approval", (await su("select 1 from registrations where category_id=$1",[cD])).length===0);
+  check("partner can read the request", (await as(B.a,"select * from partner_requests")).rows.length===1);
+  check("stranger cannot read the request", (await as(C.a,"select * from partner_requests")).rows.length===0);
+  await expectFail("requester cannot approve own request", A.a, "select respond_partner($1,true)", [rq], /invited/);
+  await expectFail("stranger cannot approve", C.a, "select respond_partner($1,true)", [rq], /invited/);
+  await expectOk("B approves", B.a, "select respond_partner($1,true)", [rq]);
+  const dr = (await su("select * from registrations where category_id=$1",[cD]));
+  check("one entry with linked partner", dr.length===1 && dr[0].player_id===A.p && dr[0].partner_player_id===B.p && dr[0].partner_name==="Pa B");
+  check("partner owner can read the entry", (await as(B.a,"select * from registrations where category_id=$1",[cD])).rows.length===1);
+  await expectFail("answered request cannot be answered again", B.a, "select respond_partner($1,true)", [rq], /already/);
+  await expectFail("partner already in a pair cannot be asked", C.a, "select request_partner($1,$2,$3)", [C.p,cD,B.p], /already entered/);
+  // decline + cancel
+  const C2 = await mkP("Pa D","9300000005","1993-01-01","M");
+  await expectOk("C asks D", C.a, "select request_partner($1,$2,$3)", [C.p,cD,C2.p]);
+  const rq2 = (await su("select id from partner_requests where status='pending'"))[0].id;
+  await expectOk("D declines", C2.a, "select respond_partner($1,false)", [rq2]);
+  check("declined, no entry", (await su("select 1 from registrations where category_id=$1",[cD])).length===1);
+  await expectOk("C asks D again", C.a, "select request_partner($1,$2,$3)", [C.p,cD,C2.p]);
+  const rq3 = (await su("select id from partner_requests where status='pending'"))[0].id;
+  await expectFail("partner cannot cancel", C2.a, "select cancel_partner_request($1)", [rq3], /asked/);
+  await expectOk("requester cancels", C.a, "select cancel_partner_request($1)", [rq3]);
+  // same account (parent + child) enters at once
+  const kid = (await su("insert into players (account_id,name,dob,gender,relation) values ($1,'Pa C son','1995-01-01','M','child') returning id",[C.a]))[0].id;
+  check("same account pair is entered at once", (await expectOk("C pairs own players", C.a, "select request_partner($1,$2,$3) as s",[C.p,cD,kid])).rows[0].s==="entered");
+  // staff walk-in
+  await expectFail("scorer cannot add walk-in", orgScorer, "select staff_add_entry($1,null,'Walk In','1990-02-02','M','','',  '',false,'')", [cS], /permission/);
+  await expectFail("player cannot add walk-in", A.a, "select staff_add_entry($1,null,'Walk In','1990-02-02','M','','', '',false,'')", [cS]);
+  const w1 = (await expectOk("organiser adds a walk-in (paid cash)", orgFull, "select staff_add_entry($1,null,'Walk In','1990-02-02','M','Soc','9000000000','',true,'cash') as id",[cS])).rows[0].id;
+  check("walk-in has no account and is paid with receipt", (await su("select p.account_id, r.paid, r.receipt_no from registrations r join players p on p.id=r.player_id where r.id=$1",[w1]))[0].paid);
+  await expectFail("walk-in too young refused", orgFull, "select staff_add_entry($1,null,'Kid','2015-02-02','M','','','',false,'')", [cS], /not eligible/);
+  await expectFail("doubles walk-in needs partner", orgFull, "select staff_add_entry($1,null,'Walk Two','1990-02-02','M','','','',false,'')", [cD], /partner/);
+  await expectOk("doubles walk-in with typed partner", orgFull, "select staff_add_entry($1,null,'Walk Two','1990-02-02','M','','','Outside Guy',false,'')", [cD]);
+  await expectFail("badminton organiser cannot add walk-in to TT", orgBD, "select staff_add_entry($1,null,'Z','1990-02-02','M','','','',false,'')", [cS]);
+  // import
+  const rows = JSON.stringify([
+    {name:"Imp One",dob:"1988-03-03",gender:"M",society:"S1",phone:"9111111111",category:"Men singles 14",paid:"yes"},
+    {name:"Imp Two",dob:"1989-03-03",gender:"F",category:"Men singles 14"},
+    {name:"",dob:"1989-03-03",gender:"M"},
+    {name:"Imp Four",dob:"not a date",gender:"M"},
+    {name:"Imp Five",dob:"1990-03-03",gender:"M",category:"Nope"},
+    {name:"Imp One",dob:"1988-03-03",gender:"M",category:"Men singles 14"},
+    {name:"Imp Six",dob:"1990-03-03",gender:"M"}
+  ]);
+  const imp = (await expectOk("import runs", orgFull, "select staff_import($1,$2::jsonb) as r",[T2,rows])).rows[0].r;
+  check("import counts", imp.players_created===2 && imp.entries_created===1 && imp.skipped.length===5, JSON.stringify(imp));
+  await expectFail("scorer cannot import", orgScorer, "select staff_import($1,'[]'::jsonb)", [T2], /permission/);
+  await expectFail("over 500 rows refused", orgFull, "select staff_import($1,$2::jsonb)", [T2, JSON.stringify(Array.from({length:501},()=>({})))], /500/);
+}
+
+// ---- 0015: activity log (rows written by the triggers while earlier tests ran are checked here after a fresh action)
+{
+  const rr = (await su("select id from registrations limit 1"))[0].id;
+  await as(orgFull,"select record_payment($1,true,'cash','')",[rr]);
+  await as(admin,"select save_sponsor(null,null,'Logged','','',true)");
+  const q = await as(admin,"select * from activity_log order by id desc limit 5");
+  check("admin reads the log", q.ok && q.rows.length>0, q.error);
+  check("player cannot read the log", (await as(players[0].acc,"select * from activity_log")).rows?.length===0);
+  check("anon cannot read the log", (await as(null,"select * from activity_log")).ok===false);
+  check("a payment was logged with the actor", (await su("select 1 from activity_log where subject='registrations' and summary like '%marked paid%' and actor_name<>''")).length>0);
+  check("sponsor change was logged", (await su("select 1 from activity_log where subject='sponsors'")).length>0);
+  await su("select log_event($1,'reset_pin','player','Reset PIN for X')",[admin]);
+  check("named event logged", (await su("select 1 from activity_log where action='reset_pin'")).length===1);
+  check("organiser cannot call log_event", (await as(orgFull,"select log_event($1,'x','y','z')",[admin])).ok===false);
+}
+
+// ---- 0015: erase_account clears partner links
+{
+  const mk = async (n, mob) => { const a = await uid(); await su("insert into profiles (id,name,mobile,role) values ($1,$2,$3,'player')",[a,n,mob]);
+    return { a, p: (await su("insert into players (account_id,name,dob,gender,relation) values ($1,$2,'1990-01-01','M','self') returning id",[a,n]))[0].id }; };
+  const X = await mk("Erase X","9400000001"), Y = await mk("Erase Y","9400000002");
+  const T3 = (await as(admin,"select save_tournament(null,'table-tennis','Erase T',2026,'2026-10-01',null,null,true) as id")).rows[0].id;
+  const cd = (await as(admin,"select save_category(null,$1,'Erase doubles','M','doubles',18,60,0) as id",[T3])).rows[0].id;
+  await as(X.a,"select request_partner($1,$2,$3)",[X.p,cd,Y.p]);
+  const rq = (await su("select id from partner_requests where category_id=$1",[cd]))[0].id;
+  await as(Y.a,"select respond_partner($1,true)",[rq]);
+  await su("select erase_account($1)",[Y.a]);
+  const reg = (await su("select partner_name, partner_player_id from registrations where category_id=$1",[cd]))[0];
+  check("partner's name removed from the pair's entry", reg.partner_name==="Deleted player" && reg.partner_player_id===null);
+  check("partner requests of the erased player are gone", (await su("select 1 from partner_requests where partner_player_id=$1",[Y.p])).length===0);
 }
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

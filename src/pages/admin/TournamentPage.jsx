@@ -3,7 +3,7 @@ import { Link, useParams, Navigate } from "react-router-dom";
 import { Plus, ChevronRight, Pencil } from "lucide-react";
 import {
   useDb, can, tournamentById, categoriesIn, stagesOf, categoryLabel, formatMoney, entryCount, dateText,
-  saveCategory, deleteCategory, addStarterCategories, deleteTournament, stageMatches,
+  saveCategory, setTournamentInfo, deleteCategory, addStarterCategories, deleteTournament, stageMatches,
 } from "../../lib/db.js";
 import { TopBar, Page, Btn, Card, Chip, Empty, Sheet, Field, ErrorText, SectionTitle, inputCls } from "../../components/ui.jsx";
 import { TournamentForm } from "./Tournaments.jsx";
@@ -17,6 +17,7 @@ export default function TournamentPage() {
   const [form, setForm] = useState(null); // category form
   const [tform, setTform] = useState(null); // tournament form
   const [error, setError] = useState("");
+  const [info, setInfo] = useState(null); // venue, rules and contact form
   if (!t) return <Navigate to="/admin/tournaments" replace />;
   const mayEdit = can(db, t.sport, "categories");
   const cats = categoriesIn(db, t.id);
@@ -54,6 +55,13 @@ export default function TournamentPage() {
             </button>
           )}
         </div>
+
+        {mayEdit && (
+          <button onClick={() => { setInfo({ venue: t.venue || "", about: t.about || "", rules: t.rules || "", contactName: t.contactName || "", contactPhone: t.contactPhone || "" }); setError(""); }} className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3.5 text-left">
+            <span className="min-w-0 flex-1"><span className="block font-bold">Venue, rules and contact</span><span className="block text-[13px] text-soft">{t.venue || t.rules || t.contactName ? "Shown to players on the tournament page" : "Not filled in yet. Players see nothing until you add it."}</span></span>
+            <Pencil size={16} className="text-muted" aria-hidden="true" />
+          </button>
+        )}
 
         <SectionTitle>Categories</SectionTitle>
         <p className="-mt-2 mb-3 text-sm text-soft">Players are divided into categories by age and gender. Open a category to set up its rounds and matches.</p>
@@ -101,6 +109,20 @@ export default function TournamentPage() {
           </ul>
         )}
       </Page>
+
+      <Sheet open={!!info} onClose={() => setInfo(null)} title="Tournament info">
+        {info && (
+          <form onSubmit={async (e) => { e.preventDefault(); const r = await setTournamentInfo(t.id, info); if (!r.ok) return setError(r.error); setInfo(null); setError(""); }} className="space-y-4">
+            <Field label="Venue"><input className={inputCls} value={info.venue} onChange={(e) => setInfo({ ...info, venue: e.target.value })} placeholder="Warje community hall" /></Field>
+            <Field label="About"><textarea className={`${inputCls} h-24 py-3`} value={info.about} onChange={(e) => setInfo({ ...info, about: e.target.value })} /></Field>
+            <Field label="Rules" hint="Match format, dress code, what to bring"><textarea className={`${inputCls} h-32 py-3`} value={info.rules} onChange={(e) => setInfo({ ...info, rules: e.target.value })} /></Field>
+            <Field label="Contact person"><input className={inputCls} value={info.contactName} onChange={(e) => setInfo({ ...info, contactName: e.target.value })} /></Field>
+            <Field label="Contact phone"><input className={inputCls} inputMode="tel" value={info.contactPhone} onChange={(e) => setInfo({ ...info, contactPhone: e.target.value })} /></Field>
+            <ErrorText>{error}</ErrorText>
+            <Btn type="submit" className="w-full">Save info</Btn>
+          </form>
+        )}
+      </Sheet>
 
       <Sheet open={!!form} onClose={() => setForm(null)} title={form?.id ? "Edit category" : "Add category"}>
         {form && (

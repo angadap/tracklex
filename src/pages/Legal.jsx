@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { TopBar, Page, Btn, Card, Field, ErrorText, inputCls } from "../components/ui.jsx";
 import { useDb, me, signIn, deleteAccount, requestDeletion } from "../lib/db.js";
-import { CONTACT_EMAIL, OPERATOR } from "../data/contact.js";
+import { CONTACT_EMAIL as DEFAULT_EMAIL, OPERATOR } from "../data/contact.js";
 
 const H = ({ children }) => <h2 className="mb-2 mt-7 font-display text-2xl font-extrabold italic uppercase">{children}</h2>;
 const P = ({ children }) => <p className="mb-2 text-[15px] leading-relaxed text-soft">{children}</p>;
@@ -10,6 +10,7 @@ const Li = ({ children }) => <li className="text-[15px] leading-relaxed text-sof
 
 export function Privacy() {
   const db = useDb();
+  const CONTACT_EMAIL = db.config?.contactEmail || DEFAULT_EMAIL;
   return (
     <>
       <TopBar title="Privacy policy" back={me(db) || db.guest ? "/profile" : "/"} backLabel={me(db) ? "Profile" : "Back"} sub="Last updated 18 December 2026" />
@@ -57,6 +58,7 @@ export function Privacy() {
 
 export function DeleteAccount() {
   const db = useDb();
+  const CONTACT_EMAIL = db.config?.contactEmail || DEFAULT_EMAIL;
   const nav = useNavigate();
   const account = me(db);
   const player = account?.role === "player";

@@ -80,7 +80,7 @@ export function entryStatus(s, player, tour) {
   if (!player || !tour) return { open: [], entered: 0, done: false };
   const cats = categoriesIn(s, tour.id);
   const ids = new Set(cats.map((c) => c.id));
-  const mine = s.registrations.filter((r) => r.playerId === player.id && ids.has(r.categoryId));
+  const mine = s.registrations.filter((r) => (r.playerId === player.id || r.partnerPlayerId === player.id) && ids.has(r.categoryId));
   const taken = new Set(mine.map((r) => r.categoryId));
   const open = tour.regOpen
     ? cats.filter((c) => c.format !== "team" && isEligible(player, c) && !taken.has(c.id) && !s.matches.some((m) => m.categoryId === c.id))
@@ -468,4 +468,198 @@ export function knockoutPlacings(s, stageId) {
     for (const m of semis) out.push({ place: 3, regId: loser(m), joint: semis.length > 1 });
   }
   return out;
+}
+
+// ======================= v0.24: player and admin helpers =======================
+export const orgName = (s) => s.config?.orgName || "Tracklex";
+export const societyList = (s) => s.config?.societies || [];
+
+// Final places (1, 2, 3) of a finished category, from its last stage. Empty until the category is finished.
+export function placingsOf(s, categoryId) {
+  const stages = stagesOf(s, categoryId);
+  const made = stages.filter((st) => stageHasMatches(s, st.id));
+  if (!made.length) return [];
+  const last = made[made.length - 1];
+  if (stages[stages.length - 1].id !== last.id) return [];
+  if (last.kind === "knockout") return knockoutPlacings(s, last.id);
+  if (last.kind === "double_elim") {
+    const c = champion(s, categoryId);
+    return c ? [{ place: 1, regId: c }] : [];
+  }
+  if (!stageIsDone(s, last.id)) return [];
+  const t = standings(s, last.id);
+  if (t.length !== 1) return [];
+  return t[0].rows.slice(0, 3).map((r, i) => ({ place: i + 1, regId: r.regId }));
+}
+
+// Entries (registrations) that belong to the signed-in player's account: their own players, plus pairs they were chosen into.
+export function myEntries(s) {
+  const mine = new Set(myPlayers(s).map((p) => p.id));
+  return s.registrations.filter((r) => mine.has(r.playerId) || (r.partnerPlayerId && mine.has(r.partnerPlayerId)));
+}
+
+// Every match of the signed-in player's entries: { match, reg, category, tournament, opponent, when }
+export function myMatches(s) {
+  const regs = myEntries(s);
+  const out = [];
+  for (const r of regs) {
+    const cat = s.categories.find((c) => c.id === r.categoryId);
+    if (!cat) continue;
+    const tour = tournamentById(s, cat.tournamentId);
+    for (const m of s.matches) {
+      if (m.p1RegId !== r.id && m.p2RegId !== r.id) continue;
+      if (m.bye) continue;
+      const oppId = m.p1RegId === r.id ? m.p2RegId : m.p1RegId;
+      const mine = m.p1RegId === r.id ? m.score1 : m.score2;
+      const theirs = m.p1RegId === r.id ? m.score2 : m.score1;
+      out.push({
+        match: m, reg: r, category: cat, tournament: tour, opponent: oppId ? entryName(s, oppId) : "To be decided",
+        myName: entryName(s, r.id), done: m.status === "done", won: m.status === "done" ? m.winnerRegId === r.id : null, mine, theirs,
+      });
+    }
+  }
+  const t = (x) => (x.match.scheduledAt ? new Date(x.match.scheduledAt).getTime() : Infinity);
+  return out.sort((a, b) => (a.done === b.done ? t(a) - t(b) || a.match.round - b.match.round : a.done ? 1 : -1));
+}
+export const nextMatch = (s) => myMatches(s).find((x) => !x.done && x.match.p1RegId && x.match.p2RegId) || null;
+
+// Partner requests that involve the signed-in account.
+export function myPartnerRequests(s) {
+  const mine = new Set(myPlayers(s).map((p) => p.id));
+  const all = s.partnerRequests || [];
+  return {
+    incoming: all.filter((q) => q.status === "pending" && mine.has(q.partnerPlayerId)),
+    outgoing: all.filter((q) => q.status === "pending" && mine.has(q.requesterPlayerId)),
+    answered: all.filter((q) => q.status !== "pending" && mine.has(q.requesterPlayerId)).slice(0, 5),
+  };
+}
+
+// What a certificate says for one entry: winner places when the category is finished, otherwise participation.
+export function certificateFor(s, regId) {
+  const reg = s.registrations.find((r) => r.id === regId);
+  const cat = reg && s.categories.find((c) => c.id === reg.categoryId);
+  if (!cat) return null;
+  const tour = tournamentById(s, cat.tournamentId);
+  const place = placingsOf(s, cat.id).find((p) => p.regId === regId)?.place || null;
+  return { regId, name: entryName(s, regId), category: cat.name, tournament: tour?.name || "", season: tour?.season || "", dates: tour ? [tour.startsOn, tour.endsOn].filter(Boolean).map(dateText).join(" to ") : "", place, kind: place ? "winner" : "participation", org: orgName(s) };
+}
+export const placeWord = (n) => ({ 1: "Champion", 2: "Runner-up", 3: "Third place" }[n] || "");
+
+// Money per category for a tournament (staff only: uses registrations).
+export function paymentSummary(s, tournamentId) {
+  const cats = categoriesIn(s, tournamentId);
+  const rows = cats.map((c) => {
+    const regs = s.registrations.filter((r) => r.categoryId === c.id);
+    const paid = regs.filter((r) => r.paid);
+    const refunded = regs.reduce((t, r) => t + (r.refundedAmount || 0), 0);
+    return { category: c, entries: regs.length, paidCount: paid.length, dueCount: regs.length - paid.length, expected: regs.length * c.fee, collected: paid.length * c.fee - refunded, due: (regs.length - paid.length) * c.fee, refunded };
+  });
+  const sum = (k) => rows.reduce((t, r) => t + r[k], 0);
+  return { rows, entries: sum("entries"), expected: sum("expected"), collected: sum("collected"), due: sum("due"), refunded: sum("refunded") };
+}
+
+// One row per entry for exports and the payments list (staff only). Team entries show the team name.
+export function entryRows(s, tournamentId) {
+  const cats = new Map(categoriesIn(s, tournamentId).map((c) => [c.id, c]));
+  return s.registrations.filter((r) => cats.has(r.categoryId)).map((r) => {
+    const c = cats.get(r.categoryId);
+    const p = s.players.find((x) => x.id === r.playerId);
+    const acc = p && s.accounts.find((a) => a.id === p.accountId);
+    return { reg: r, category: c, player: p || null, name: entryName(s, r.id), mobile: acc?.mobile || p?.phone || "", fee: c.fee };
+  });
+}
+
+// ---------- CSV (opens in Excel) ----------
+export function toCsv(rows) {
+  const q = (v) => {
+    const t = v == null ? "" : String(v);
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  return "\uFEFF" + rows.map((r) => r.map(q).join(",")).join("\r\n");
+}
+
+// Reads CSV or pasted spreadsheet text (comma, semicolon or tab). Returns an array of rows of strings.
+export function parseCsv(text) {
+  const t = String(text || "").replace(/^\uFEFF/, "");
+  const first = t.split(/\r?\n/)[0] || "";
+  const delim = [["\t", (first.match(/\t/g) || []).length], [";", (first.match(/;/g) || []).length], [",", (first.match(/,/g) || []).length]].sort((a, b) => b[1] - a[1])[0][0];
+  const rows = [];
+  let row = [], cur = "", inQ = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inQ) {
+      if (c === '"' && t[i + 1] === '"') { cur += '"'; i++; }
+      else if (c === '"') inQ = false;
+      else cur += c;
+    } else if (c === '"') inQ = true;
+    else if (c === delim) { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && t[i + 1] === "\n") i++;
+      row.push(cur); cur = "";
+      if (row.some((x) => x.trim() !== "")) rows.push(row);
+      row = [];
+    } else cur += c;
+  }
+  row.push(cur);
+  if (row.some((x) => x.trim() !== "")) rows.push(row);
+  return rows;
+}
+
+const HEAD = {
+  name: ["name", "player", "player name", "full name"],
+  dob: ["dob", "date of birth", "birth date", "birthdate", "born"],
+  gender: ["gender", "sex"],
+  society: ["society", "colony", "area"],
+  phone: ["phone", "mobile", "mobile number", "contact"],
+  category: ["category", "event"],
+  partner: ["partner", "doubles partner"],
+  paid: ["paid", "payment", "fee paid"],
+};
+// "13/04/1990", "13-4-90", "1990-04-13" and Excel serial numbers all become 1990-04-13. Returns "" when unreadable.
+export function cleanDate(v) {
+  if (v instanceof Date && !isNaN(v)) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`;
+  const t = String(v ?? "").trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  let y, mo, d;
+  if (m) [y, mo, d] = [m[1], m[2], m[3]];
+  else if ((m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/))) {
+    [d, mo, y] = [m[1], m[2], m[3]];
+    if (y.length === 2) y = (Number(y) > 30 ? "19" : "20") + y;
+  } else if (/^\d{5}$/.test(t)) {
+    const dt = new Date(Math.round((Number(t) - 25569) * 86400000));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  } else return "";
+  const iso = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const dt = new Date(iso);
+  return isNaN(dt) || dt.toISOString().slice(0, 10) !== iso ? "" : iso;
+}
+// First row = column titles. Returns { rows: [{name, dob, gender, ...}], missing: ["name", ...] } (missing = required columns not found).
+export function importRows(table) {
+  if (!table.length) return { rows: [], missing: ["name", "dob", "gender"] };
+  const head = table[0].map((h) => String(h ?? "").trim().toLowerCase());
+  const col = {};
+  for (const [k, names] of Object.entries(HEAD)) col[k] = head.findIndex((h) => names.includes(h));
+  const missing = ["name", "dob", "gender"].filter((k) => col[k] < 0);
+  const get = (r, k) => (col[k] >= 0 ? r[col[k]] : "");
+  const rows = table.slice(1).filter((r) => r.some((x) => String(x ?? "").trim() !== "")).map((r) => {
+    const g = String(get(r, "gender") ?? "").trim().toLowerCase();
+    return {
+      name: String(get(r, "name") ?? "").trim(), dob: cleanDate(get(r, "dob")) || "bad",
+      gender: ["m", "male", "man", "boy"].includes(g) ? "M" : ["f", "female", "woman", "girl"].includes(g) ? "F" : g.toUpperCase().slice(0, 1) || "",
+      society: String(get(r, "society") ?? "").trim(), phone: String(get(r, "phone") ?? "").trim(), category: String(get(r, "category") ?? "").trim(),
+      partner: String(get(r, "partner") ?? "").trim(), paid: String(get(r, "paid") ?? "").trim(),
+    };
+  });
+  return { rows, missing };
+}
+
+// A certificate is offered once the category has a winner, or the tournament's end date has passed.
+export function certificateReady(s, regId) {
+  const c = certificateFor(s, regId);
+  if (!c) return false;
+  if (c.place) return true;
+  const reg = s.registrations.find((r) => r.id === regId);
+  const cat = s.categories.find((x) => x.id === reg.categoryId);
+  const tour = tournamentById(s, cat.tournamentId);
+  return !!tour?.endsOn && tour.endsOn < new Date().toISOString().slice(0, 10);
 }

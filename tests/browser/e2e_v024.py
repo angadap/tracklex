@@ -1,0 +1,138 @@
+# v0.24: player and admin additions at 390px: tournament info, announcements, desk entry, import, payments and receipts, reports, activity, change PIN, doubles partner approval, my matches.
+import json
+from playwright.sync_api import sync_playwright
+seed=json.load(open("/tmp/seed.json")); B="http://localhost:4181"
+ok=bad=0
+def chk(n,c):
+    global ok,bad
+    print(("PASS " if c else "FAIL ")+n); ok+=bool(c); bad+=(not c)
+def signin_player(pg,mobile,pin="4321"):
+    pg.goto(B+"/login"); pg.locator("input").nth(0).fill(mobile); pg.locator("input").nth(1).fill(pin)
+    pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
+def signin_admin(pg):
+    pg.goto(B+"/staff"); pg.locator("input").nth(0).fill("admin"); pg.locator("input").nth(1).fill("admin123")
+    pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
+with sync_playwright() as p:
+    b=p.chromium.launch(); ctx=b.new_context(viewport={"width":390,"height":844}, accept_downloads=True)
+    ctx.add_init_script("(()=>{const s="+json.dumps(seed)+"; if(!localStorage.getItem('warje.db.v1')) for (const k in s) localStorage.setItem(k,s[k]);})()")
+    pg=ctx.new_page(); errs=[]
+    pg.on("console",lambda m: errs.append(m.text) if m.type=="error" else None); pg.on("pageerror",lambda e: errs.append(str(e)))
+    # add a doubles category directly in the demo store
+    pg.goto(B+"/"); pg.wait_for_timeout(300)
+    pg.evaluate("""()=>{const s=JSON.parse(localStorage.getItem('warje.db.v1')); const t=s.tournaments[0];
+      s.categories.push({id:'cat-doubles',tournamentId:t.id,sport:'table-tennis',name:'Doubles Open',gender:'M',format:'doubles',minAge:18,maxAge:45,fee:200});
+      s.stages.push({id:'st-d',categoryId:'cat-doubles',seq:1,name:'Knockout',kind:'knockout',groups:1,legs:1,advance:0,bestOf:null,gamePoints:11,tieFormat:null,published:false});
+      localStorage.setItem('warje.db.v1',JSON.stringify(s));}""")
+    # ---------- admin
+    signin_admin(pg)
+    pg.goto(B+"/admin"); pg.wait_for_timeout(400)
+    for t in ["Add at desk","Import players","Reports and exports","Announcements","App settings","Activity"]:
+        chk("admin home has "+t, pg.get_by_text(t,exact=True).count()>=1)
+    pg.screenshot(path="/tmp/shots/30_admin_home.png",full_page=True)
+    pg.goto(B+"/admin/config"); pg.wait_for_timeout(300)
+    pg.get_by_placeholder("Warje Olympics").fill("Warje Olympics"); pg.get_by_role("button",name="Save settings").click(); pg.wait_for_timeout(400)
+    chk("settings saved", pg.get_by_text("Saved.").count()==1)
+    pg.get_by_label("New society").fill("Sunrise Society"); pg.get_by_role("button",name="Add",exact=True).click(); pg.wait_for_timeout(300)
+    chk("society added", pg.get_by_text("Sunrise Society").count()>=1)
+    pg.get_by_text("Add sponsor").click(); pg.get_by_label("Sponsor name").fill("Patil Sports"); pg.get_by_role("button",name="Save sponsor").click(); pg.wait_for_timeout(300)
+    chk("sponsor listed", pg.get_by_text("Patil Sports").count()>=1)
+    pg.screenshot(path="/tmp/shots/31_config.png",full_page=True)
+    # tournament info
+    pg.goto(B+"/admin/tournaments"); pg.wait_for_timeout(300); pg.get_by_text("Warje Olympics 2026").first.click(); pg.wait_for_timeout(300)
+    pg.get_by_text("Venue, rules and contact").click(); sh=pg.get_by_role("dialog")
+    sh.get_by_label("Venue").fill("Warje Community Hall"); sh.get_by_label("Rules").fill("Best of 3 games to 11."); sh.get_by_label("Contact person").fill("Ravi"); sh.get_by_label("Contact phone").fill("9999999999")
+    sh.get_by_role("button",name="Save info").click(); pg.wait_for_timeout(300)
+    chk("info sheet closed", pg.get_by_role("dialog").count()==0)
+    # announcement
+    pg.goto(B+"/admin/announcements"); pg.wait_for_timeout(300)
+    pg.get_by_label("Title").fill("Matches start at 9 am"); pg.get_by_role("button",name="Post announcement").click(); pg.wait_for_timeout(300)
+    chk("announcement posted", pg.get_by_text("Posted. Players see it").count()==1)
+    # desk
+    pg.goto(B+"/admin/desk"); pg.wait_for_timeout(300)
+    pg.get_by_label("Category").select_option(index=1)
+    pg.get_by_label("Full name").fill("Walk In Person"); pg.get_by_label("Date of birth").fill("1990-02-02"); pg.get_by_label("Gender").select_option("M")
+    pg.get_by_label("Fee collected",exact=False).check(); pg.get_by_role("button",name="Enter player").click(); pg.wait_for_timeout(400)
+    chk("desk entry saved and paid", pg.get_by_text("Walk In Person is entered in").count()==1 and pg.get_by_text("marked paid").count()==1)
+    pg.screenshot(path="/tmp/shots/32_desk.png",full_page=True)
+    # import
+    pg.goto(B+"/admin/import"); pg.wait_for_timeout(300)
+    pg.get_by_label("Or paste rows copied from Excel").fill("Name\tDOB\tGender\tCategory\tPaid\nImp One\t13/04/1988\tM\tOpen\tyes\nImp Two\t05/05/1989\tF\t\t\n\t01/01/1990\tM\t\t")
+    pg.get_by_role("button",name="Preview pasted rows").click(); pg.wait_for_timeout(300)
+    chk("preview counts rows", pg.get_by_text("3 rows · 2 ready · 1 with problems").count()==1)
+    pg.screenshot(path="/tmp/shots/33_import_preview.png",full_page=True)
+    pg.get_by_role("button",name="Import 2 rows").click(); pg.wait_for_timeout(400)
+    chk("import result", pg.get_by_text("Imported: 2 new players, 1 entries.").count()==1)
+    # file upload (csv)
+    pg.set_input_files('input[aria-label="Choose a file"]',{"name":"p.csv","mimeType":"text/csv","buffer":b"Name,DOB,Gender\nFile Person,01/02/1991,M\n"}); pg.wait_for_timeout(300)
+    chk("csv file previewed", pg.get_by_text("1 rows · 1 ready · 0 with problems").count()==1)
+    # payments
+    pg.goto(B+"/admin/players"); pg.wait_for_timeout(300)
+    pg.get_by_placeholder("Search player or society").fill("Player 0"); pg.wait_for_timeout(200)
+    pg.get_by_role("button",name="Mark paid").first.click(); sh=pg.get_by_role("dialog")
+    sh.get_by_label("Paid by").select_option("upi"); sh.get_by_label("Reference").fill("UTR123"); sh.get_by_role("button",name="Mark paid").click(); pg.wait_for_timeout(300)
+    chk("receipt number shown", pg.get_by_text("Receipt TLX-").count()==1 and pg.get_by_text("UPI").count()>=1)
+    pg.get_by_role("button",name="Refund").first.click(); sh=pg.get_by_role("dialog"); sh.get_by_label("Amount refunded").fill("30"); sh.get_by_role("button",name="Save refund").click(); pg.wait_for_timeout(300)
+    chk("refund shown", pg.get_by_text("refunded ₹30").count()==1)
+    with pg.expect_download() as d: pg.get_by_role("button",name="Receipt PDF").first.click()
+    chk("receipt downloads as a PDF", d.value.suggested_filename.endswith(".pdf"))
+    pg.screenshot(path="/tmp/shots/34_payments.png",full_page=True)
+    # reports
+    pg.goto(B+"/admin/reports"); pg.wait_for_timeout(400)
+    chk("reports show payments", pg.get_by_text("Who still owes").count()==1 and pg.get_by_text("Collected").count()>=1)
+    with pg.expect_download() as d: pg.get_by_role("button",name="Entries").first.click()
+    chk("entries csv downloads", d.value.suggested_filename.endswith(".csv"))
+    with pg.expect_download() as d: pg.get_by_role("button",name="All entries").first.click(timeout=5000)
+    chk("certificates pdf downloads", d.value.suggested_filename.endswith(".pdf"))
+    with pg.expect_download() as d: pg.get_by_role("button",name="Download backup").click()
+    chk("backup downloads", d.value.suggested_filename.endswith(".json"))
+    pg.screenshot(path="/tmp/shots/35_reports.png",full_page=True)
+    pg.goto(B+"/admin/activity"); pg.wait_for_timeout(300)
+    chk("activity lists changes", pg.get_by_text("marked paid").count()>=1)
+    pg.screenshot(path="/tmp/shots/36_activity.png",full_page=True)
+    pg.goto(B+"/profile"); pg.get_by_role("button",name="Sign out").click(); pg.wait_for_timeout(300)
+
+    # ---------- player
+    signin_player(pg,"9876500000")
+    pg.goto(B+"/"); pg.wait_for_timeout(400)
+    chk("home shows announcement", pg.get_by_text("Matches start at 9 am").count()==1)
+    chk("home shows sponsor and hall of fame link", pg.get_by_text("Patil Sports").count()>=1 and pg.get_by_text("Past champions").count()==1)
+    pg.screenshot(path="/tmp/shots/37_home_player.png",full_page=True)
+    pg.goto(B+"/sport/table-tennis"); pg.wait_for_timeout(300); pg.get_by_text("Warje Olympics 2026").first.click(); pg.wait_for_timeout(400)
+    chk("tournament shows venue and contact", pg.get_by_text("Warje Community Hall").count()==1 and pg.get_by_text("Ravi").count()>=1)
+    pg.get_by_text("Read the rules").click(); chk("rules open", pg.get_by_text("Best of 3 games to 11.").count()==1)
+    pg.screenshot(path="/tmp/shots/38_tournament_info.png",full_page=True)
+    pg.goto(B+"/profile"); pg.wait_for_timeout(400)
+    chk("player sees receipt and PDF button", pg.get_by_text("Receipt TLX-").count()==1 and pg.get_by_role("button",name="Receipt PDF").count()==1)
+    pg.get_by_role("button",name="Change PIN").click(); sh=pg.get_by_role("dialog")
+    sh.get_by_label("Current PIN").fill("0000"); sh.locator("input").nth(1).fill("5555"); sh.locator("input").nth(2).fill("5555"); sh.get_by_role("button",name="Save new PIN").click(); pg.wait_for_timeout(300)
+    chk("wrong current PIN refused", pg.get_by_text("Your current PIN is incorrect.").count()==1)
+    sh.get_by_label("Current PIN").fill("4321"); sh.get_by_role("button",name="Save new PIN").click(); pg.wait_for_timeout(300)
+    chk("PIN changed", pg.get_by_text("Your PIN is changed.").count()==1)
+    pg.screenshot(path="/tmp/shots/39_change_pin.png")
+    pg.keyboard.press("Escape")
+    # doubles request
+    pg.goto(B+"/sport/table-tennis/register"); pg.wait_for_timeout(400)
+    pg.get_by_text("Doubles Open").first.click(); pg.wait_for_timeout(400)
+    sel=pg.get_by_label("Doubles partner"); chk("partner picker lists registered players", sel.locator("option").count()>=3)
+    sel.select_option(label="Player 1 · K")
+    pg.get_by_role("button",name="Send request 1 category").click(); pg.wait_for_timeout(400)
+    chk("request sent", pg.get_by_text("Partner request sent").count()==1)
+    pg.screenshot(path="/tmp/shots/40_request_sent.png")
+    pg.goto(B+"/profile"); pg.wait_for_timeout(300)
+    chk("outgoing request shown", pg.get_by_text("Waiting for Player 1").count()==1)
+    pg.get_by_role("button",name="Sign out").click(); pg.wait_for_timeout(300)
+    signin_player(pg,"9876500001")
+    pg.goto(B+"/"); pg.wait_for_timeout(400)
+    chk("partner sees request on home", pg.get_by_text("Player 0 wants you as a doubles partner").count()==1)
+    pg.goto(B+"/profile"); pg.wait_for_timeout(300)
+    pg.screenshot(path="/tmp/shots/41_incoming.png",full_page=True)
+    pg.get_by_role("button",name="Approve").click(); pg.wait_for_timeout(400)
+    chk("pair entered after approval", pg.get_by_text("Doubles Open").count()>=1 and pg.get_by_text("with Player 0").count()==1)
+    pg.goto(B+"/my-matches"); pg.wait_for_timeout(300)
+    chk("my matches page loads with empty state", pg.get_by_text("No matches yet").count()==1)
+    pg.goto(B+"/records"); pg.wait_for_timeout(300)
+    chk("hall of fame empty state", pg.get_by_text("No champions yet").count()==1)
+    chk("no console errors", not errs)
+    if errs: print(errs[:5])
+    b.close()
+print(f"\n{ok} passed, {bad} failed")

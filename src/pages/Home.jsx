@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
-import { Plus, User } from "lucide-react";
+import { Plus, User, CalendarClock, UserPlus, Trophy } from "lucide-react";
 import { SPORTS } from "../data/sports.js";
 import Logo from "../components/Logo.jsx";
 import SportTile from "../components/SportTile.jsx";
-import { useDb, me, tournamentsOf } from "../lib/db.js";
+import { Announcements, Sponsors } from "../components/extras.jsx";
+import { useDb, me, tournamentsOf, isStaffAccount, nextMatch, myPartnerRequests, dateTimeText } from "../lib/db.js";
 
 // A short, real status for a sport's tile.
 function statusOf(db, sport) {
@@ -43,6 +44,8 @@ export default function Home() {
         <h1 className="mt-2 font-display text-[56px] font-extrabold italic uppercase leading-[0.92]">Pick your game</h1>
       </header>
 
+      {account && !isStaffAccount(db) && <PlayerStrip db={db} />}
+
       <section aria-label="Sports" className="mt-5 grid grid-cols-2 gap-3 px-4">
         {SPORTS.map((sport) => (
           <SportTile key={sport.slug} sport={sport} status={statusOf(db, sport)} />
@@ -57,6 +60,43 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      <div className="px-4">
+        <Announcements db={db} tournamentId={null} />
+        <Link to="/records" className="mt-5 flex items-center gap-3 rounded-2xl bg-surface px-4 py-3.5">
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-surface-2"><Trophy size={17} aria-hidden="true" /></span>
+          <span className="flex-1 font-bold">Past champions</span>
+          <span className="text-sm text-muted">Hall of fame</span>
+        </Link>
+        <Sponsors db={db} tournamentId={null} />
+      </div>
+    </div>
+  );
+}
+
+// Next match and waiting partner requests, for a signed-in player.
+function PlayerStrip({ db }) {
+  const next = nextMatch(db);
+  const { incoming } = myPartnerRequests(db);
+  if (!next && !incoming.length) return null;
+  return (
+    <div className="mt-5 space-y-2.5 px-4">
+      {incoming.length > 0 && (
+        <Link to="/profile#requests" className="flex items-center gap-3 rounded-2xl bg-warn-bg px-4 py-3 text-warn">
+          <UserPlus size={19} aria-hidden="true" />
+          <span className="flex-1 text-sm"><b>{incoming.length === 1 ? `${incoming[0].requesterName} wants you as a doubles partner` : `${incoming.length} doubles partner requests`}</b><span className="block text-[12px]">Tap to approve or decline</span></span>
+        </Link>
+      )}
+      {next && (
+        <Link to="/my-matches" className="flex items-center gap-3 rounded-2xl bg-surface px-4 py-3.5">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary text-void"><CalendarClock size={18} aria-hidden="true" /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Your next match</span>
+            <span className="block truncate font-bold">{next.myName} vs {next.opponent}</span>
+            <span className="block truncate text-[13px] text-soft">{next.category.name} · {next.match.roundLabel}{next.match.scheduledAt ? ` · ${dateTimeText(next.match.scheduledAt)}` : " · time to be announced"}</span>
+          </span>
+        </Link>
+      )}
     </div>
   );
 }

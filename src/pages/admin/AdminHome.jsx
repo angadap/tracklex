@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ChevronRight, Layers, Users, Settings2, UserCog, KeyRound } from "lucide-react";
+import { ChevronRight, Layers, Users, Settings2, UserCog, KeyRound, UserPlus, FileUp, BarChart3, Megaphone, History, SlidersHorizontal } from "lucide-react";
 import { useDb, me, isAdmin, can, presetName, sportName, sportCategories, formatMoney, currentSeason } from "../../lib/db.js";
 import { TopBar, Page, Card } from "../../components/ui.jsx";
 
@@ -30,10 +30,18 @@ export default function AdminHome() {
     ...(ok("categories") || ok("draws") || ok("scores")
       ? [{ to: "/admin/tournaments", Icon: Layers, title: "Tournaments", note: `${db.tournaments.length} · ${cats.length} categories` }]
       : []),
-    ...(ok("entries") ? [{ to: "/admin/players", Icon: Users, title: "Players and payments", note: `${regs.length} entries` }] : []),
+    ...(ok("entries") ? [
+      { to: "/admin/players", Icon: Users, title: "Players and payments", note: `${regs.length} entries` },
+      { to: "/admin/desk", Icon: UserPlus, title: "Add at desk", note: "Register someone on their behalf" },
+      { to: "/admin/import", Icon: FileUp, title: "Import players", note: "From Excel or CSV" },
+    ] : []),
+    { to: "/admin/reports", Icon: BarChart3, title: "Reports and exports", note: ok("entries") ? "Payments, Excel, certificates" : "Certificates" },
+    { to: "/admin/announcements", Icon: Megaphone, title: "Announcements", note: `${(db.announcements || []).filter((a) => !a.archived).length} visible` },
     ...(admin
       ? [
           { to: "/admin/organisers", Icon: UserCog, title: "Organisers", note: organisers ? `${organisers} assigned` : "None yet" },
+          { to: "/admin/config", Icon: SlidersHorizontal, title: "App settings", note: "Contacts, societies, sponsors" },
+          { to: "/admin/activity", Icon: History, title: "Activity", note: "Who changed what" },
           { to: "/admin/settings", Icon: Settings2, title: "Data tools", note: "Clear test data" },
         ]
       : []),

@@ -1,8 +1,32 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Check } from "lucide-react";
-import { useDb, me, isStaffAccount, myPlayers, tournamentsOf, activeTournament, categoriesIn, isEligible, entryStatus, categoryLabel, formatMoney, register, ageOn, dateText } from "../lib/db.js";
+import { useDb, me, isStaffAccount, myPlayers, tournamentsOf, activeTournament, categoriesIn, isEligible, entryStatus, categoryLabel, formatMoney, register, requestPartner, partnerCandidates, ageOn, dateText } from "../lib/db.js";
 import { TopBar, Page, Btn, Card, Empty, Chip, ErrorText, inputCls } from "../components/ui.jsx";
+
+// Doubles: the partner is chosen from registered players and must approve before the pair is entered.
+function PartnerPicker({ categoryId, playerId, value, onChange }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    setRows(null);
+    partnerCandidates(categoryId, playerId).then((r) => { if (!live) return; r.ok ? setRows(r.rows) : setErr(r.error); });
+    return () => { live = false; };
+  }, [categoryId, playerId]);
+  if (err) return <p className="mt-2 text-sm text-danger">{err}</p>;
+  if (!rows) return <p className="mt-2 text-sm text-soft">Loading partners…</p>;
+  if (!rows.length) return <p className="mt-2 rounded-xl bg-warn-bg px-3 py-2 text-sm text-warn">No registered player fits this category yet. Ask your partner to register on Tracklex first, or ask the organiser to enter the pair.</p>;
+  return (
+    <div className="mt-2">
+      <select className={inputCls} aria-label="Doubles partner" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Choose your partner</option>
+        {rows.map((r) => <option key={r.id} value={r.id}>{r.name}{r.society ? ` · ${r.society}` : ""}</option>)}
+      </select>
+      <p className="mt-1.5 text-xs text-muted">Your partner gets a request and must approve it. The pair is entered once they do.</p>
+    </div>
+  );
+}
 
 export default function Register() {
   const db = useDb();
@@ -67,9 +91,11 @@ export default function Register() {
   const player = choices.find((p) => p.id === playerId);
   const all = tour ? categoriesIn(db, tour.id) : [];
   const eligible = player && tour ? all.filter((c) => c.format !== "team" && isEligible(player, c)) : [];
-  const entered = new Set(db.registrations.filter((r) => r.playerId === playerId).map((r) => r.categoryId));
+  const entered = new Set(db.registrations.filter((r) => r.playerId === playerId || r.partnerPlayerId === playerId).map((r) => r.categoryId));
+  // A pending doubles request also blocks asking again in that category.
+  (db.partnerRequests || []).filter((q) => q.status === "pending" && q.requesterPlayerId === playerId).forEach((q) => entered.add(q.categoryId));
   const locked = (c) => db.matches.some((m) => m.categoryId === c.id);
-  const total = Object.keys(picked).reduce((s, id) => s + (all.find((c) => c.id === id)?.fee || 0), 0);
+  const total = Object.keys(picked).filter((id) => all.find((c) => c.id === id)?.format !== "doubles").reduce((s, id) => s + (all.find((c) => c.id === id)?.fee || 0), 0);
 
   function toggle(c) {
     const next = { ...picked };
@@ -82,15 +108,25 @@ export default function Register() {
     setError("");
     setBusy(true);
     const ids = Object.keys(picked);
+    let asked = 0, entered = 0, feeNow = 0;
     for (const id of ids) {
-      const res = await register({ playerId, categoryId: id, partnerName: picked[id] });
+      const c = all.find((x) => x.id === id);
+      let res;
+      if (c.format === "doubles") {
+        if (!picked[id]) { setBusy(false); return setError(`Choose a partner for ${c.name}.`); }
+        res = await requestPartner({ playerId, categoryId: id, partnerId: picked[id] });
+        if (res.ok) res.status === "entered" ? (entered++, (feeNow += c.fee)) : asked++;
+      } else {
+        res = await register({ playerId, categoryId: id });
+        if (res.ok) { entered++; feeNow += c.fee; }
+      }
       if (!res.ok) {
         setBusy(false);
         return setError(res.error);
       }
     }
     setBusy(false);
-    setDone({ count: ids.length, total, name: player.name });
+    setDone({ count: entered, asked, total: feeNow, name: player.name });
     setPicked({});
   }
 
@@ -101,10 +137,18 @@ export default function Register() {
         <Page>
           <Card className="text-center">
             <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-good-bg text-live"><Check size={28} aria-hidden="true" /></span>
-            <p className="mt-3 text-lg font-bold">{done.name} is entered in {done.count} {done.count === 1 ? "category" : "categories"}</p>
-            <p className="mt-1 text-sm text-soft">
-              {done.total > 0 ? `Pay ${formatMoney(done.total)} to the organiser. They will mark it paid in the app.` : "There is nothing to pay for these events."}
+            <p className="mt-3 text-lg font-bold">
+              {done.count > 0 ? `${done.name} is entered in ${done.count} ${done.count === 1 ? "category" : "categories"}` : `Partner request sent`}
             </p>
+            {done.asked > 0 && (
+              <p className="mt-1 text-sm text-soft">{done.asked} doubles {done.asked === 1 ? "request is" : "requests are"} waiting for your partner to approve. The pair is entered once they do. You can see it on your profile.</p>
+            )}
+            {done.count > 0 && (
+              <p className="mt-1 text-sm text-soft">
+                {done.total > 0 ? `Pay ${formatMoney(done.total)} to the organiser. They will mark it paid in the app.` : "There is nothing to pay for these events."}
+                {done.total > 0 && db.config?.paymentNote ? ` ${db.config.paymentNote}` : ""}
+              </p>
+            )}
           </Card>
           <div className="mt-4 flex gap-3">
             <Btn to="/profile" className="flex-1">View my entries</Btn>
@@ -213,15 +257,10 @@ export default function Register() {
                           <span className="block truncate font-bold">{categoryLabel(c)}</span>
                           <span className={`text-[13px] ${on ? "text-void/70" : "text-soft"}`}>Ages {c.minAge}–{c.maxAge}</span>
                         </span>
-                        {already ? <Chip tone="good">Entered</Chip> : closed ? <Chip>Closed</Chip> : <Chip>{formatMoney(c.fee)}</Chip>}
+                        {already ? <Chip tone="good">{(db.partnerRequests || []).some((q) => q.status === "pending" && q.categoryId === c.id && q.requesterPlayerId === playerId) ? "Requested" : "Entered"}</Chip> : closed ? <Chip>Closed</Chip> : <Chip>{formatMoney(c.fee)}</Chip>}
                       </button>
                       {on && c.format === "doubles" && (
-                        <input
-                          className={`${inputCls} mt-2`}
-                          placeholder="Doubles partner's full name"
-                          value={picked[c.id]}
-                          onChange={(e) => setPicked({ ...picked, [c.id]: e.target.value })}
-                        />
+                        <PartnerPicker categoryId={c.id} playerId={playerId} value={picked[c.id]} onChange={(v) => setPicked({ ...picked, [c.id]: v })} />
                       )}
                     </li>
                   );
@@ -233,7 +272,7 @@ export default function Register() {
               <ErrorText>{error}</ErrorText>
               <Btn className="w-full" disabled={busy || !Object.keys(picked).length} onClick={submit}>
                 {Object.keys(picked).length
-                  ? `Enter ${Object.keys(picked).length} ${Object.keys(picked).length === 1 ? "category" : "categories"} · ${formatMoney(total)}`
+                  ? `${Object.keys(picked).every((id) => all.find((c) => c.id === id)?.format === "doubles") ? "Send request" : "Enter"} ${Object.keys(picked).length} ${Object.keys(picked).length === 1 ? "category" : "categories"}${total ? ` · ${formatMoney(total)}` : ""}`
                   : "Choose at least one category"}
               </Btn>
               <p className="text-center text-xs text-muted">Fees are paid to the organiser directly. Nothing is charged in the app.</p>

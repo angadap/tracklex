@@ -4,8 +4,9 @@ import { getSport } from "../data/sports.js";
 import { SPORT_ICONS } from "../components/SportIcons.jsx";
 import { Btn, Card, Chip, Empty, SectionTitle } from "../components/ui.jsx";
 import CategoryResults from "../components/CategoryResults.jsx";
+import { Announcements, TournamentInfo, Sponsors, FinalPlaces } from "../components/extras.jsx";
 import {
-  useDb, me, isStaffAccount, entryStatus, canManage, tournamentsOf, activeTournament, categoriesIn, categoryLabel, formatMoney, myPlayers, entryCount, dateText, stageMatches, stagesOf, stageSummary,
+  useDb, me, isStaffAccount, entryStatus, canManage, tournamentsOf, activeTournament, categoriesIn, categoryLabel, formatMoney, myPlayers, myEntries, entryCount, dateText, stageMatches, stagesOf, stageSummary,
 } from "../lib/db.js";
 
 export default function SportPage() {
@@ -91,7 +92,7 @@ export default function SportPage() {
 
   // Level 2: one tournament, with its categories and matches.
   const cats = tour ? categoriesIn(db, tour.id) : [];
-  const mineRegIds = new Set(db.registrations.filter((r) => myPlayers(db).some((p) => p.id === r.playerId)).map((r) => r.id));
+  const mineRegIds = new Set(myEntries(db).map((r) => r.id));
   const withMatches = cats.filter((c) => db.matches.some((m) => m.categoryId === c.id));
   // A signed-in player who is already entered here gets a status instead of Register; Register stays only while someone (a child, another category) can still enter.
   const mine = me(db) && !isStaffAccount(db) ? myPlayers(db).map((p) => ({ p, ...entryStatus(db, p, tour) })) : [];
@@ -129,6 +130,9 @@ export default function SportPage() {
           {tour.regOpen ? "Entries open" : "Entries closed"}
         </p>
       )}
+
+      <Announcements db={db} tournamentId={tour.id} />
+      <TournamentInfo tour={tour} />
 
       <SectionTitle>Categories and fees</SectionTitle>
       {cats.length === 0 ? (
@@ -170,10 +174,12 @@ export default function SportPage() {
         withMatches.map((c) => (
           <div key={c.id}>
             <p className="mb-2 font-bold">{categoryLabel(c)}</p>
+            <FinalPlaces db={db} category={c} />
             <CategoryResults db={db} category={c} mineRegIds={mineRegIds} />
           </div>
         ))
       )}
+      <Sponsors db={db} tournamentId={tour.id} />
     </div>
   );
 }

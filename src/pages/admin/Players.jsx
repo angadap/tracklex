@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useDb, isAdmin, adminSavePlayer, adminRemovePlayer, sportCategories, categoryFullLabel, ageFor, formatMoney, setPaid, withdraw, resetPin, processDeletion } from "../../lib/db.js";
+import { useDb, isAdmin, adminSavePlayer, adminRemovePlayer, sportCategories, categoryFullLabel, ageFor, formatMoney, recordPayment, refundEntry, withdraw, resetPin, processDeletion } from "../../lib/db.js";
+import { DownloadChip } from "../../components/extras.jsx";
 import { Avatar } from "../../components/PlayerPhoto.jsx";
 import { TopBar, Page, Segmented, Card, Chip, Empty, Btn, Sheet, Field, ErrorText, inputCls } from "../../components/ui.jsx";
 
@@ -13,6 +14,8 @@ export default function Players() {
   const [pinFor, setPinFor] = useState(null);
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
+  const [pay, setPay] = useState(null); // { r, c, mode, ref }
+  const [refund, setRefund] = useState(null); // { r, c, amount, note }
 
   const cats = sportCategories(db, "table-tennis");
   const rows = db.registrations
@@ -40,6 +43,10 @@ export default function Players() {
     <>
       <TopBar title="Players" back="/admin" backLabel="Dashboard" sub="Entries and payments" />
       <Page>
+        <div className="mb-3 flex gap-3">
+          <Btn to="/admin/desk" variant="soft" className="h-11 flex-1 text-sm">Add at desk</Btn>
+          <Btn to="/admin/import" variant="soft" className="h-11 flex-1 text-sm">Import</Btn>
+        </div>
         {admin ? (
           <Segmented value={tab} onChange={setTab} options={[{ value: "entries", label: "Entries" }, { value: "people", label: "Accounts" }]} />
         ) : (
@@ -72,13 +79,27 @@ export default function Players() {
                         </div>
                         <Chip tone={r.paid ? "good" : "warn"}>{r.paid ? "Paid" : "Unpaid"}</Chip>
                       </div>
+                      {r.paid && (
+                        <p className="mt-2 text-[12px] text-muted">
+                          {r.receiptNo ? `Receipt ${r.receiptNo}` : "Paid"}{r.paidMode ? ` · ${r.paidMode.toUpperCase()}` : ""}{r.paidRef ? ` · ${r.paidRef}` : ""}{r.refundedAmount ? ` · refunded ${formatMoney(r.refundedAmount)}${r.refundNote ? ` (${r.refundNote})` : ""}` : ""}
+                        </p>
+                      )}
                       <div className="mt-3 flex items-center gap-2">
                         <span className="flex-1 text-sm font-bold">{formatMoney(c.fee)}</span>
                         <button onClick={async () => { const res = await withdraw(r.id); if (!res.ok) alert(res.error); }} className="px-2 text-xs font-bold text-muted underline">Withdraw</button>
-                        <Btn variant={r.paid ? "soft" : "primary"} className="h-10 px-4 text-sm" onClick={async () => { const res = await setPaid(r.id, !r.paid); if (!res.ok) alert(res.error); }}>
+                        <Btn variant={r.paid ? "soft" : "primary"} className="h-10 px-4 text-sm" onClick={async () => {
+                          if (r.paid) { const res = await recordPayment(r.id, false); if (!res.ok) alert(res.error); }
+                          else { setPay({ r, c, mode: "cash", ref: "" }); setError(""); }
+                        }}>
                           {r.paid ? "Mark unpaid" : "Mark paid"}
                         </Btn>
                       </div>
+                      {r.paid && c.fee > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <DownloadChip onClick={async () => { const m = await import("../../lib/pdf.js"); await m.downloadReceipt(db, r.id); }}>Receipt PDF</DownloadChip>
+                          <button className="rounded-full bg-surface-2 px-2.5 py-1 text-[11px] font-bold ring-1 ring-hair" onClick={() => { setRefund({ r, c, amount: String(r.refundedAmount || ""), note: r.refundNote || "" }); setError(""); }}>{r.refundedAmount ? "Change refund" : "Refund"}</button>
+                        </div>
+                      )}
                     </Card>
                   </li>
                 ))}
@@ -134,6 +155,34 @@ export default function Players() {
           )}
         </div>
       </Page>
+
+      <Sheet open={!!pay} onClose={() => setPay(null)} title="Mark paid">
+        {pay && (
+          <form onSubmit={async (e) => { e.preventDefault(); const res = await recordPayment(pay.r.id, true, pay.mode, pay.ref); if (!res.ok) return setError(res.error); setPay(null); setError(""); }} className="space-y-4">
+            <p className="text-sm text-soft">{formatMoney(pay.c.fee)} for {pay.c.name}. A receipt number is created.</p>
+            <Field label="Paid by">
+              <select className={inputCls} value={pay.mode} onChange={(e) => setPay({ ...pay, mode: e.target.value })}>
+                <option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="other">Other</option>
+              </select>
+            </Field>
+            <Field label="Reference" hint="Optional: UPI transaction id or note"><input className={inputCls} value={pay.ref} maxLength={60} onChange={(e) => setPay({ ...pay, ref: e.target.value })} /></Field>
+            <ErrorText>{error}</ErrorText>
+            <Btn type="submit" className="w-full">Mark paid</Btn>
+          </form>
+        )}
+      </Sheet>
+
+      <Sheet open={!!refund} onClose={() => setRefund(null)} title="Refund">
+        {refund && (
+          <form onSubmit={async (e) => { e.preventDefault(); const res = await refundEntry(refund.r.id, Number(refund.amount || 0), refund.note); if (!res.ok) return setError(res.error); setRefund(null); setError(""); }} className="space-y-4">
+            <p className="text-sm text-soft">Record money you gave back. The fee was {formatMoney(refund.c.fee)}. Enter 0 to clear a refund. To remove the player from the draw, withdraw the entry too.</p>
+            <Field label="Amount refunded (₹)"><input className={inputCls} inputMode="numeric" value={refund.amount} onChange={(e) => setRefund({ ...refund, amount: e.target.value.replace(/\D/g, "") })} required /></Field>
+            <Field label="Reason" hint="Optional"><input className={inputCls} value={refund.note} maxLength={200} onChange={(e) => setRefund({ ...refund, note: e.target.value })} /></Field>
+            <ErrorText>{error}</ErrorText>
+            <Btn type="submit" className="w-full">Save refund</Btn>
+          </form>
+        )}
+      </Sheet>
 
       <Sheet open={!!edit} onClose={() => setEdit(null)} title="Edit player">
         {edit && (
