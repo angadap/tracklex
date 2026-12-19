@@ -1,11 +1,11 @@
 import { Link, useParams, Navigate } from "react-router-dom";
-import { ArrowLeft, ChevronRight, Settings2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Settings2 } from "lucide-react";
 import { getSport } from "../data/sports.js";
 import { SPORT_ICONS } from "../components/SportIcons.jsx";
 import { Btn, Card, Chip, Empty, SectionTitle } from "../components/ui.jsx";
 import CategoryResults from "../components/CategoryResults.jsx";
 import {
-  useDb, canManage, tournamentsOf, activeTournament, categoriesIn, categoryLabel, formatMoney, myPlayers, entryCount, dateText, stageMatches, stagesOf, stageSummary,
+  useDb, me, isStaffAccount, entryStatus, canManage, tournamentsOf, activeTournament, categoriesIn, categoryLabel, formatMoney, myPlayers, entryCount, dateText, stageMatches, stagesOf, stageSummary,
 } from "../lib/db.js";
 
 export default function SportPage() {
@@ -93,15 +93,29 @@ export default function SportPage() {
   const cats = tour ? categoriesIn(db, tour.id) : [];
   const mineRegIds = new Set(db.registrations.filter((r) => myPlayers(db).some((p) => p.id === r.playerId)).map((r) => r.id));
   const withMatches = cats.filter((c) => db.matches.some((m) => m.categoryId === c.id));
+  // A signed-in player who is already entered here gets a status instead of Register; Register stays only while someone (a child, another category) can still enter.
+  const mine = me(db) && !isStaffAccount(db) ? myPlayers(db).map((p) => ({ p, ...entryStatus(db, p, tour) })) : [];
+  const enteredNames = mine.filter((x) => x.entered > 0).map((x) => x.p.name);
+  const canEnterMore = mine.some((x) => x.open.length > 0);
 
   return (
     <div className="mx-auto max-w-md px-4">
       {header}
 
       <div className="rise-2 mt-4 flex gap-3">
-        <Btn to={`/sport/${sport.slug}/register?t=${tour.id}`} className="flex-1">
-          Register
-        </Btn>
+        {enteredNames.length > 0 && !canEnterMore ? (
+          <Link to="/profile" className="flex min-h-12 flex-1 items-center gap-3 rounded-2xl bg-good-bg px-4 py-2 text-live">
+            <Check size={20} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold">You're registered</span>
+              <span className="block truncate text-[12px]">{enteredNames.join(", ")} · view my entries</span>
+            </span>
+          </Link>
+        ) : (
+          <Btn to={`/sport/${sport.slug}/register?t=${tour.id}`} className="flex-1">
+            {enteredNames.length > 0 ? "Register another player" : "Register"}
+          </Btn>
+        )}
         {admin && (
           <Btn to={tour ? `/admin/tournaments/${tour.id}` : "/admin/tournaments"} variant="soft" aria-label="Set up Table Tennis">
             <Settings2 size={18} aria-hidden="true" /> Set up

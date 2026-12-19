@@ -18,6 +18,8 @@ with sync_playwright() as p:
     pg.get_by_label("Mobile number").fill("9876500000"); pg.locator('input[type=password]').fill("4321")
     pg.get_by_role("button",name="Sign in",exact=True).click(); pg.wait_for_timeout(500)
     chk("title on home", pg.get_by_text("Tracklex - Tournaments Tracker").count()>0 and pg.get_by_text("Warje Olympics",exact=False).count()==0)
+    # Player 0 starts entered in the only category; withdraw so this test exercises a player who still has something to enter.
+    pg.goto(B+"/profile"); pg.wait_for_timeout(400); pg.get_by_role("button",name="Withdraw").first.click(); pg.wait_for_timeout(400)
     pg.goto(B+"/sport/table-tennis"); pg.wait_for_timeout(300)
     chk("sport page lists tournaments first", pg.get_by_text("Tournaments",exact=True).count()>0 and pg.get_by_text("Warje Olympics 2026").count()>0)
     chk("categories not shown at tournament list level", pg.get_by_text("Categories and fees").count()==0)

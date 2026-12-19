@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Check } from "lucide-react";
-import { useDb, me, isStaffAccount, myPlayers, tournamentsOf, activeTournament, categoriesIn, isEligible, categoryLabel, formatMoney, register, ageOn, dateText } from "../lib/db.js";
+import { useDb, me, isStaffAccount, myPlayers, tournamentsOf, activeTournament, categoriesIn, isEligible, entryStatus, categoryLabel, formatMoney, register, ageOn, dateText } from "../lib/db.js";
 import { TopBar, Page, Btn, Card, Empty, Chip, ErrorText, inputCls } from "../components/ui.jsx";
 
 export default function Register() {
@@ -57,11 +57,14 @@ export default function Register() {
     );
   }
 
-  // The first player added is selected unless the person picks another.
-  const playerId = players.some((p) => p.id === chosenId) ? chosenId : players[0]?.id || "";
-  const player = players.find((p) => p.id === playerId);
   const tournaments = tournamentsOf(db, "table-tennis");
   const tour = tournaments.find((t) => t.id === params.get("t")) || activeTournament(db, "table-tennis");
+  // A player who is already entered in this tournament and has nothing left to enter is not offered again (a parent still sees the children).
+  const doneHere = players.filter((p) => entryStatus(db, p, tour).done);
+  const choices = players.filter((p) => !doneHere.includes(p));
+  // The first player left is selected unless the person picks another.
+  const playerId = choices.some((p) => p.id === chosenId) ? chosenId : choices[0]?.id || "";
+  const player = choices.find((p) => p.id === playerId);
   const all = tour ? categoriesIn(db, tour.id) : [];
   const eligible = player && tour ? all.filter((c) => c.format !== "team" && isEligible(player, c)) : [];
   const entered = new Set(db.registrations.filter((r) => r.playerId === playerId).map((r) => r.categoryId));
@@ -157,9 +160,14 @@ export default function Register() {
           </ul>
         )}
 
-        <Step n={2} title="Who is playing?" note={players.length > 1 ? "Tap a player. You can enter each player separately." : undefined} />
+        <Step n={2} title="Who is playing?" note={choices.length > 1 ? "Tap a player. You can enter each player separately." : undefined} />
+        {choices.length === 0 && tour ? (
+          <Empty title={`Everyone is entered in ${tour.name}`} action={<Btn to="/profile" variant="soft">View my entries</Btn>}>
+            {doneHere.map((p) => p.name).join(", ")} {doneHere.length === 1 ? "is" : "are"} already in. To enter someone else, add them as a player on your profile first.
+          </Empty>
+        ) : (
         <div className="flex flex-wrap gap-2">
-          {players.map((p) => (
+          {choices.map((p) => (
             <button
               key={p.id}
               onClick={() => { setPlayerId(p.id); setPicked({}); setError(""); }}
@@ -170,6 +178,10 @@ export default function Register() {
             </button>
           ))}
         </div>
+        )}
+        {choices.length > 0 && doneHere.length > 0 && (
+          <p className="mt-2 text-[13px] text-soft">Already entered in {tour.name}: {doneHere.map((p) => p.name).join(", ")}.</p>
+        )}
 
         {player && tour && (
           <>

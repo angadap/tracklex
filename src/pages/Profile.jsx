@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Pencil, Plus, ShieldCheck, LogOut } from "lucide-react";
-import { useDb, me, isAdmin, isStaff, isStaffAccount, grantOf, presetName, sportName, myPlayers, ageOn, ageFor, savePlayer, removePlayer, withdraw, signOut, categoryLabel, formatMoney } from "../lib/db.js";
+import { useDb, me, isAdmin, isStaff, isStaffAccount, grantOf, presetName, sportName, myPlayers, ageOn, ageFor, savePlayer, removePlayer, withdraw, signOut, categoryLabel, formatMoney, activeTournament, entryStatus } from "../lib/db.js";
 import { Avatar, PhotoPicker, TSHIRT_SIZES } from "../components/PlayerPhoto.jsx";
 import { TopBar, Page, Btn, Card, Chip, Empty, SectionTitle, Sheet, Field, ErrorText, inputCls } from "../components/ui.jsx";
 
@@ -171,9 +171,11 @@ export default function Profile() {
                         })}
                       </ul>
                     )}
-                    <Btn to="/sport/table-tennis/register" variant="soft" className="mt-3 h-10 w-full text-sm" state={{ playerId: p.id }}>
-                      Enter Table Tennis
-                    </Btn>
+                    {!entryStatus(db, p, activeTournament(db, "table-tennis")).done && (
+                      <Btn to="/sport/table-tennis/register" variant="soft" className="mt-3 h-10 w-full text-sm" state={{ playerId: p.id }}>
+                        Enter Table Tennis
+                      </Btn>
+                    )}
                   </Card>
                 </li>
               );

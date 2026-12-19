@@ -73,6 +73,21 @@ export const dateTimeText = (d) =>
   d ? new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
 export const tournamentById = (s, id) => s.tournaments.find((t) => t.id === id) || null;
 
+// Where one player stands in one tournament, from the entries this account can see.
+// open: categories the player could still be entered in right now (entries open, age and gender fit, not entered, no draw yet, not a team category).
+// entered: how many categories the player is in. done: has entries and nothing left to enter, so Register is not offered again.
+export function entryStatus(s, player, tour) {
+  if (!player || !tour) return { open: [], entered: 0, done: false };
+  const cats = categoriesIn(s, tour.id);
+  const ids = new Set(cats.map((c) => c.id));
+  const mine = s.registrations.filter((r) => r.playerId === player.id && ids.has(r.categoryId));
+  const taken = new Set(mine.map((r) => r.categoryId));
+  const open = tour.regOpen
+    ? cats.filter((c) => c.format !== "team" && isEligible(player, c) && !taken.has(c.id) && !s.matches.some((m) => m.categoryId === c.id))
+    : [];
+  return { open, entered: mine.length, done: mine.length > 0 && open.length === 0 };
+}
+
 export const categoriesIn = (s, tournamentId) =>
   s.categories
     .filter((c) => c.tournamentId === tournamentId)
