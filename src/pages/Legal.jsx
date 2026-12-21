@@ -13,7 +13,7 @@ export function Privacy() {
   const CONTACT_EMAIL = db.config?.contactEmail || DEFAULT_EMAIL;
   return (
     <>
-      <TopBar title="Privacy policy" back={me(db) || db.guest ? "/profile" : "/"} backLabel={me(db) ? "Profile" : "Back"} sub="Last updated 18 December 2026" />
+      <TopBar title="Privacy policy" back={me(db) || db.guest ? "/profile" : "/"} backLabel={me(db) ? "Profile" : "Back"} sub="Last updated 21 December 2026" />
       <Page>
         <P>{OPERATOR} is an app that tracks scores and organises community sports tournaments, such as the Warje Olympics in Pune, India. This page explains what we keep about you and what we do with it.</P>
 
@@ -22,9 +22,12 @@ export function Privacy() {
           <Li>Your name and mobile number, when you create an account. The mobile number is your login.</Li>
           <Li>A PIN you choose. We store it only in scrambled form and cannot read it.</Li>
           <Li>Player profiles you add for yourself or your children: name, date of birth, gender, society or group name, and optionally a T-shirt size and a photo.</Li>
-          <Li>Your tournament entries, whether the entry fee is marked paid, and match results.</Li>
+          <Li>Your tournament entries, whether the entry fee is marked paid, match results and, for doubles, your partner's name and whether they accepted.</Li>
+          <Li>Payment records kept by the organiser: how a fee was paid, any reference number, receipt number and refunds.</Li>
+          <Li>If an organiser enters you at the desk or from a list: your name, date of birth, gender, society and optionally a phone number.</Li>
+          <Li>A log of changes made in the app (who changed what, and when), which only the admin can see.</Li>
         </ul>
-        <P>We do not collect your location, contacts, or device identifiers, and we show no ads. The app has no payment system: fees are paid to the organiser directly and the organiser marks them paid.</P>
+        <P>We do not collect your location, contacts, or device identifiers, and we use no advertising or tracking services. Event sponsors' names or logos may be shown; they receive no data about you. The app takes no payments: fees are paid to the organiser directly and the organiser marks them paid.</P>
 
         <H>Why we use it</H>
         <P>Only to run tournaments: to check which categories a player can enter by age and gender, to make draws, to record results, and to let organisers contact you about your entry. We do not sell your data or share it for advertising.</P>
@@ -41,7 +44,7 @@ export function Privacy() {
         <P>On Supabase (a database provider) servers in Mumbai, India, and the app itself is served through Cloudflare. Data travels over encrypted connections.</P>
 
         <H>How long, and deleting it</H>
-        <P>We keep your data while your account exists. You can delete your account at any time from Profile, Delete my account, or on the page below even if you cannot sign in. Deleting removes your login, your profile and the players you added, along with their entries.</P>
+        <P>We keep your data while your account exists. You can delete your account at any time from Profile, Delete my account, or on the page below even if you cannot sign in. Deleting removes your login, your profile and the players you added, along with their entries. If an organiser added you and you have no login, write to us and we will remove your details.</P>
         <P>One exception: if a player already took part in a match, removing them would break the published results. That player is kept as "Deleted player", with the name, date of birth, society, photo and T-shirt size erased, and no link to you.</P>
         <Btn to="/delete-account" variant="soft" className="mt-2 w-full">Delete my account</Btn>
 

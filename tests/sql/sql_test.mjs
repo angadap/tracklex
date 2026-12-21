@@ -8,7 +8,7 @@ create schema auth; create table auth.users (id uuid primary key default gen_ran
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 grant usage on schema public to anon, authenticated, service_role; grant usage on schema auth to anon, authenticated, service_role;
 `);
-for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams","0012_swiss_double_third","0013_account_deletion","0014_info_partners_receipts_staff","0015_activity_log"]) {
+for (const f of ["0001_tables","0002_access","0004_auth_attempts","0005_permissions","0006_tournaments","0007_actions","0008_player_extras_and_age","0009_best_of_scores","0010_publish_seeds","0011_teams","0012_swiss_double_third","0013_account_deletion","0014_info_partners_receipts_staff","0015_activity_log","0016_erase_log_names"]) {
   try { await db.exec(fs.readFileSync(M+f+".sql","utf8")); console.log("applied", f); }
   catch (e) { console.log("MIGRATION FAILED", f, e.message); process.exit(2); }
 }
@@ -643,7 +643,10 @@ check("auth_attempt not callable by users", !(await as(admin,"select auth_attemp
   await as(X.a,"select request_partner($1,$2,$3)",[X.p,cd,Y.p]);
   const rq = (await su("select id from partner_requests where category_id=$1",[cd]))[0].id;
   await as(Y.a,"select respond_partner($1,true)",[rq]);
+  await su("insert into activity_log (actor_id,actor_name,actor_role,action,subject,subject_id,summary) values ($1,'Erase Y','player','update','players',$2,'Erase Y')",[Y.a,Y.p]);
+  await db.exec("select set_config('request.jwt.claim.sub','',false)"); // the sign-in function calls this with no user, so nothing new is logged
   await su("select erase_account($1)",[Y.a]);
+  check("erased player's name is gone from the activity log", (await su("select 1 from activity_log where actor_name='Erase Y' or summary='Erase Y'")).length===0);
   const reg = (await su("select partner_name, partner_player_id from registrations where category_id=$1",[cd]))[0];
   check("partner's name removed from the pair's entry", reg.partner_name==="Deleted player" && reg.partner_player_id===null);
   check("partner requests of the erased player are gone", (await su("select 1 from partner_requests where partner_player_id=$1",[Y.p])).length===0);

@@ -10,6 +10,10 @@ import App from "./App.jsx";
 import { init } from "./lib/db.js";
 import "./index.css";
 
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+
 init().catch(() => {}).then(() => {
   ReactDOM.createRoot(document.getElementById("root")).render(
     <React.StrictMode>
